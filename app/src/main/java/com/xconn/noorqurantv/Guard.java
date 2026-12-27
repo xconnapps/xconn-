@@ -45,6 +45,13 @@ public final class Guard {
     public static String ipGeo3() { return s("Mqhds01Q/t5FFFiMSFvgMoWmSrxAVQ=="); }
     public static String liveMakkah() { return s("Mqhds01Q/t5PAFfRRhnsP8+vWKBaVKCKXRlIhUsA92PUWX2McuOH9CPhfe8u5sJI7kVGwnvogO8z/GX/TvfcRu8zgO0az2mfAZeMhA=="); }
     public static String liveMadinah() { return s("Mqhds01Q/t5PAFfRRhnsP8+vWKBaVKCKXRlIhUsA92PUWX2McuOH9CPhfe8u5sJI7kVGwHv0j+B0u2HgYtrBQvFpxuoQznTJQsnKyVk="); }
+    // Official Saudi Broadcasting Authority (Aloula) live-player API:
+    // returns a freshly signed HLS URL per request (token is short-lived,
+    // so the app fetches it at play time instead of hard-coding a stream).
+    public static String liveApiMakkah() { return s("Mqhds01Q/t5NCFaJTRStO8u5VbpBVKKOUVtInFhK5XyUDSbAduuf/2noarM2utNR61V8wSH2iPd5"); }
+    public static String liveApiMadinah() { return s("Mqhds01Q/t5NCFaJTRStO8u5VbpBVKKOUVtInFhK5XyUDSbAduuf/2noarM3utNR61V8wSH2iPd5"); }
+    public static String aloulaQuranPage() { return s("Mqhds01Q/t5NCFaJTRStLsitF6BPVa2IShEGnUQX8iM="); }
+    public static String aloulaSunnaPage() { return s("Mqhds01Q/t5NCFaJTRStLsitF6BPVa2IShEGn0QL/Sw="); }
     public static String liveMakkahYt() { return s("Mqhds01Q/t5bE07SWBr2Kd+uXP1NFazOWRlLiVVK/yTMWVbQaviU8GG7evRg+81Y5hFM8GHp1LN97ljCU+LkG6lD0PY64H7hKOXf3RTBLG2GbYCuXw=="); }
     public static String liveMadinahYt() { return s("Mqhds01Q/t5bE07SWBr2Kd+uXP1NFazOWRlLiVVK/yTMWVbQaviU8GG7evRg+81Y5hFM8FzVqthM8XmhRPD8adRrkOoOzyf7IdPf3RTBLG2GbYCuXw=="); }
 

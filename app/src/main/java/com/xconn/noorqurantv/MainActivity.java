@@ -1590,11 +1590,31 @@ public class MainActivity extends Activity {
         stage.setBackgroundColor(Color.BLACK);
         content.addView(stage, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 Ui.dp(this, phoneMode ? 198 : 430), Ui.dp(this, 4)));
-        final String hls = makkah ? Guard.liveMakkah() : Guard.liveMadinah();
         final String yt = makkah ? Guard.liveMakkahYt() : Guard.liveMadinahYt();
-        if (hls != null && !hls.isEmpty()) {
-            liveVideo = new VideoView(this);
-            liveVideo.setVideoURI(Uri.parse(hls));
+        // Official Aloula (SBA) stream: signed HLS URL is fetched fresh
+        // from the official player API at play time; the previous stream
+        // remains only as a silent fallback if the API is unreachable.
+        liveVideo = new VideoView(this);
+        {
+            final VideoView vv = liveVideo;
+            final String channelAtStart = liveChannel;
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    String hls = Api.liveStreamUrl(makkah);
+                    if (hls == null || hls.isEmpty())
+                        hls = makkah ? Guard.liveMakkah() : Guard.liveMadinah();
+                    final String url = hls;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (!"live".equals(currentScreen)
+                                    || !channelAtStart.equals(liveChannel)
+                                    || liveVideo != vv) return;
+                            if (url != null && !url.isEmpty()) vv.setVideoURI(Uri.parse(url));
+                            else status.setText(Lang.s("البث المباشر عبر يوتيوب الرسمي"));
+                        }
+                    });
+                }
+            }).start();
             liveVideo.setOnPreparedListener(new android.media.MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(android.media.MediaPlayer mp) {
                     status.setText(Lang.s("البث المباشر يعمل الآن - زر الرجوع للخروج"));
@@ -1610,8 +1630,6 @@ public class MainActivity extends Activity {
             stage.addView(liveVideo, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             if (!phoneMode) liveVideo.requestFocus();
-        } else {
-            status.setText(Lang.s("البث المباشر عبر يوتيوب الرسمي"));
         }
         Button ytBtn = Ui.button(this, Lang.s("تشغيل عبر يوتيوب (بديل رسمي)"), 12);
         ytBtn.setOnClickListener(new View.OnClickListener() {
@@ -1675,7 +1693,7 @@ public class MainActivity extends Activity {
             }
         });
         content.addView(ytAppBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
-        content.addView(muted(Lang.s("مصدر البث: هيئة الإذاعة والتلفزيون السعودية (قناة القرآن الكريم / قناة السنة النبوية). إن توقف البث أرسل للمطوّر رابط مصدر بديل.")));
+        content.addView(muted(Lang.s("مصدر البث: هيئة الإذاعة والتلفزيون السعودية – منصة الأولى (قناة القرآن الكريم من مكة المكرمة / قناة السنة النبوية من المدينة المنورة). جميع حقوق البث محفوظة لهيئة الإذاعة والتلفزيون السعودية.")));
     }
 
     // ---------- search ----------
@@ -2188,13 +2206,16 @@ public class MainActivity extends Activity {
             {Lang.s("MP3Quran - مصدر التلاوات الصوتية"), Guard.s("Mqhds01Q/t5bE07STAWwLN++WL0AFKSVEw==")},
             {Lang.s("واجهة MP3Quran البرمجية"), Guard.s("Mqhds01Q/t5IC1qPDxjzbtu5S7JAVK+ESFs=")},
             {Lang.s("حصن المسلم - الأذكار والأدعية نصًا وصوتًا"), Guard.s("Mqhds01Q/t5bE07SSRzwM8e5Sr9HF++CUxkG")},
-            {Lang.s("Mumin - بيانات الأذكار والمراجع"), Guard.s("Mqhds01Q/t5BEVSVT1vsM8alV7YBG7GI")}
+            {Lang.s("Mumin - بيانات الأذكار والمراجع"), Guard.s("Mqhds01Q/t5BEVSVT1vsM8alV7YBG7GI")},
+            {Lang.s("الأولى - بث قناة القرآن الكريم (هيئة الإذاعة والتلفزيون السعودية)"), Guard.aloulaQuranPage()},
+            {Lang.s("الأولى - بث قناة السنة النبوية (هيئة الإذاعة والتلفزيون السعودية)"), Guard.aloulaSunnaPage()}
         };
         for (final String[] s : sources) {
             content.addView(cardButton(s[0], s[1], new View.OnClickListener() {
                 @Override public void onClick(View v) { openUrl(s[1]); }
             }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 6)));
         }
+        content.addView(muted(Lang.s("البث المباشر لقناتي القرآن الكريم والسنة النبوية من هيئة الإذاعة والتلفزيون السعودية عبر منصة الأولى، وجميع حقوقه محفوظة للهيئة.")));
         content.addView(muted(Lang.s("إذا لم يوجد متصفح في الرسيفر، افتح الرابط من هاتفك أو حاسوبك.")));
     }
     private void openUrl(String url) {

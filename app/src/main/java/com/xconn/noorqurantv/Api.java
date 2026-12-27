@@ -95,6 +95,23 @@ public final class Api {
         return sb.toString().replace("\uFEFF", "");
     }
 
+    /**
+     * Official Aloula (Saudi Broadcasting Authority) live stream:
+     * the player API returns a freshly signed HLS URL on every request
+     * (the signature is short-lived), so fetch it at play time.
+     * Returns "" on any failure; caller falls back.
+     */
+    public static String liveStreamUrl(boolean makkah) {
+        try {
+            String body = httpGet(makkah ? Guard.liveApiMakkah() : Guard.liveApiMadinah());
+            String hls = new org.json.JSONObject(body)
+                    .getJSONObject("streams").optString("hls", "");
+            return hls != null && hls.startsWith("https://") ? hls : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private static String cachedGet(Context ctx, String cacheName, String url, long maxAgeMs) throws Exception {
         File f = new File(ctx.getCacheDir(), cacheName);
         if (f.exists() && System.currentTimeMillis() - f.lastModified() < maxAgeMs && f.length() > 100) {
