@@ -1,0 +1,111 @@
+package com.xconn.noorqurantv;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import android.provider.Settings;
+
+public class ReminderReceiver extends BroadcastReceiver {
+    @Override public void onReceive(final Context ctx, Intent intent) {
+        final String type = intent.getStringExtra("type");
+        String title = intent.getStringExtra("title");
+        String body = intent.getStringExtra("body");
+        final String action = intent.getStringExtra("action");
+        final int openItem = intent.getIntExtra("open_item", 0);
+        final String audioUrl = intent.getStringExtra("audio_url");
+        final String ttsText = intent.getStringExtra("tts_text");
+        if (title == null) title = "xconn نور القرآن";
+        if (body == null) body = "";
+        final String fTitle = title, fBody = body;
+
+        // Reschedule future reminders first
+        try { Scheduler.scheduleAll(ctx); } catch (Exception ignored) {}
+
+        // Hisn al-Muslim rotation: fetch the next item at fire time so each
+        // appearance shows a different dua/dhikr. Snoozed popups carry
+        // action "hisn:<chapter>" and keep their stored body (no advance).
+        if ("hisn".equals(action) && (Prefs.hisnPopupOn(ctx) || intent.getBooleanExtra("force_hisn", false))
+                && (Scheduler.TYPE_DUA.equals(type) || Scheduler.TYPE_DUA_INTERVAL.equals(type))) {
+            final PendingResult pendingResult = goAsync();
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    String t = fTitle, b = fBody, a = "quranic";
+                    String au = null, tt = fBody.split("\n")[0];
+                    int item = 0;
+                    try {
+                        Api.AdhkarItem it = Api.nextHisnPopupItem(ctx);
+                        t = "حصن المسلم - " + it.chapterTitle;
+                        b = it.text + "\nالتكرار: " + it.repeat + " - " + it.reference;
+                        a = "hisn:" + it.chapterId;
+                        item = it.number;
+                        au = it.audioUrl;
+                        tt = it.text;
+                        Api.prefetchHisnNext(ctx);
+                    } catch (Exception ignored) {
+                        // Offline / source unavailable: built-in dua fallback.
+                    }
+                    try { show(ctx, type, t, b, a, item, au, tt); } catch (Exception ignored) {}
+                    if (pendingResult != null) pendingResult.finish();
+                }
+            }).start();
+            return;
+        }
+        show(ctx, type, fTitle, fBody, action, openItem, audioUrl, ttsText);
+    }
+
+    private void show(Context ctx, String type, String title, String body, String action, int openItem,
+                      String audioUrl, String ttsText) {
+        boolean shownAsOverlay = false;
+        if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx)) {
+            try {
+                Intent svc = new Intent(ctx, OverlayService.class);
+                svc.putExtra("type", type); svc.putExtra("title", title); svc.putExtra("body", body);
+                svc.putExtra("action", action); svc.putExtra("open_item", openItem);
+                svc.putExtra("audio_url", audioUrl); svc.putExtra("tts_text", ttsText);
+                ctx.startService(svc);
+                shownAsOverlay = true;
+            } catch (Exception ignored) {}
+        }
+        // Notification with full-screen intent as fallback / companion
+        try { notify(ctx, type, title, body, action, openItem, audioUrl, ttsText, !shownAsOverlay); } catch (Exception ignored) {}
+    }
+
+    private void notify(Context ctx, String type, String title, String body, String action,
+                        int openItem, String audioUrl, String ttsText, boolean fullScreen) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        String channelId = "reminders";
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(channelId, "تنبيهات القرآن والصلاة",
+                    NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("آية اليوم والدعاء ومواقيت الصلاة");
+            nm.createNotificationChannel(ch);
+        }
+        Intent popup = new Intent(ctx, PopupActivity.class);
+        popup.putExtra("type", type); popup.putExtra("title", title); popup.putExtra("body", body);
+        popup.putExtra("action", action); popup.putExtra("open_item", openItem);
+        popup.putExtra("audio_url", audioUrl); popup.putExtra("tts_text", ttsText);
+        popup.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent pi = PendingIntent.getActivity(ctx, (int) (System.currentTimeMillis() % 100000), popup, flags);
+
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(ctx, channelId) : new Notification.Builder(ctx);
+        b.setSmallIcon(R.drawable.ic_stat_logo)
+         .setLargeIcon(android.graphics.BitmapFactory.decodeResource(ctx.getResources(), R.drawable.logo_mark))
+         .setContentTitle(title)
+         .setContentText(body)
+         .setStyle(new Notification.BigTextStyle().bigText(body))
+         .setContentIntent(pi)
+         .setAutoCancel(true);
+        if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_HIGH);
+        if (fullScreen) b.setFullScreenIntent(pi, true);
+        nm.notify((int) (System.currentTimeMillis() % 100000), b.build());
+    }
+}

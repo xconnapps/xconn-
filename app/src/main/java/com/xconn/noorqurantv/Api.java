@@ -1,0 +1,445 @@
+package com.xconn.noorqurantv;
+
+import android.content.Context;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.List;
+
+public final class Api {
+    private Api() {}
+
+    public static final class Recitation {
+        public String code, reciterName, riwayah, style, audioBase, audioPattern;
+        public List<Integer> surahs = new ArrayList<>();
+        public boolean complete;
+        public String label() { return reciterName; }
+        public String subLabel() {
+            String s = riwayah;
+            if (style != null && !style.isEmpty()) s += " - " + styleArabic(style);
+            s += complete ? " - مصحف كامل" : " - " + surahs.size() + " سورة";
+            return s;
+        }
+        public String audioUrl(int surah) {
+            String file = audioPattern == null ? String.format("%03d.mp3", surah)
+                    : audioPattern.replace("{surah:03d}", String.format("%03d", surah))
+                                  .replace("{surah}", String.valueOf(surah));
+            return audioBase + file;
+        }
+        public String serialize() {
+            StringBuilder sb = new StringBuilder();
+            sb.append(code).append("|").append(reciterName).append("|").append(riwayah).append("|")
+              .append(style).append("|").append(audioBase).append("|").append(audioPattern).append("|");
+            for (int i = 0; i < surahs.size(); i++) { if (i > 0) sb.append(","); sb.append(surahs.get(i)); }
+            return sb.toString();
+        }
+        public static Recitation parse(String s) {
+            if (s == null) return null;
+            String[] p = s.split("\\|", -1);
+            if (p.length < 7) return null;
+            Recitation r = new Recitation();
+            r.code=p[0]; r.reciterName=p[1]; r.riwayah=p[2]; r.style=p[3]; r.audioBase=p[4]; r.audioPattern=p[5];
+            if (!p[6].isEmpty()) for (String n : p[6].split(",")) { try { r.surahs.add(Integer.parseInt(n)); } catch (Exception ignored) {} }
+            r.complete = r.surahs.size() >= 114;
+            return r;
+        }
+    }
+
+    public static String styleArabic(String style) {
+        if ("murattal".equals(style)) return "مرتل";
+        if ("mujawwad".equals(style)) return "مجود";
+        if ("muallim".equals(style)) return "معلم";
+        return style;
+    }
+
+    public static String normalize(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder();
+        for (char ch : s.toCharArray()) {
+            if (ch >= '\u064B' && ch <= '\u0652') continue; // diacritics
+            if (ch == '\u0640' || ch == '\u0670') continue;
+            if (ch == 'إ' || ch == 'أ' || ch == 'آ' || ch == 'ٱ') ch = 'ا';
+            else if (ch == 'ة') ch = 'ه';
+            else if (ch == 'ى') ch = 'ي';
+            else if (ch == 'ؤ') ch = 'و';
+            else if (ch == 'ئ') ch = 'ي';
+            sb.append(Character.toLowerCase(ch));
+        }
+        return sb.toString().trim();
+    }
+
+    private static String httpGet(String url) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(30000);
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android TV) XconnNoorQuranTV/1.4");
+        conn.setRequestProperty("Accept", "application/json");
+        int code = conn.getResponseCode();
+        InputStream in = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+        if (in == null) throw new Exception("HTTP " + code);
+        BufferedReader br = new BufferedReader(new InputStreamReader(in, "UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = br.readLine()) != null) sb.append(line);
+        br.close(); conn.disconnect();
+        if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+        return sb.toString();
+    }
+
+    private static String cachedGet(Context ctx, String cacheName, String url, long maxAgeMs) throws Exception {
+        File f = new File(ctx.getCacheDir(), cacheName);
+        if (f.exists() && System.currentTimeMillis() - f.lastModified() < maxAgeMs && f.length() > 100) {
+            return readFile(f);
+        }
+        try {
+            String body = httpGet(url);
+            FileOutputStream fos = new FileOutputStream(f);
+            fos.write(body.getBytes("UTF-8")); fos.close();
+            return body;
+        } catch (Exception e) {
+            if (f.exists() && f.length() > 100) return readFile(f); // stale cache fallback
+            throw e;
+        }
+    }
+    private static String readFile(File f) throws Exception {
+        FileInputStream fis = new FileInputStream(f);
+        byte[] buf = new byte[(int) f.length()];
+        int off = 0, n;
+        while ((n = fis.read(buf, off, buf.length - off)) > 0) off += n;
+        fis.close();
+        return new String(buf, 0, off, "UTF-8");
+    }
+
+    /** MP3Quran API v4 recitations catalogue (cached 24h). */
+    public static List<Recitation> recitations(Context ctx) throws Exception {
+        String body = cachedGet(ctx, "recitations.json",
+                "https://api.mp3quran.net/v4/recitations?locale=ar&all=true", 24L * 3600 * 1000);
+        JSONObject root = new JSONObject(body);
+        JSONArray data = root.getJSONArray("data");
+        List<Recitation> out = new ArrayList<>();
+        for (int i = 0; i < data.length(); i++) {
+            JSONObject o = data.getJSONObject(i);
+            Recitation r = new Recitation();
+            r.code = o.optString("code");
+            JSONObject reciter = o.optJSONObject("reciter");
+            r.reciterName = reciter != null ? reciter.optString("name") : r.code;
+            JSONArray riwayahs = o.optJSONArray("riwayahs");
+            r.riwayah = (riwayahs != null && riwayahs.length() > 0)
+                    ? riwayahs.getJSONObject(0).optString("name") : "";
+            r.style = o.optString("style");
+            JSONObject coverage = o.optJSONObject("coverage");
+            if (coverage != null) {
+                r.complete = coverage.optBoolean("complete", false);
+                JSONArray surahs = coverage.optJSONArray("surahs");
+                if (surahs != null) for (int j = 0; j < surahs.length(); j++) r.surahs.add(surahs.optInt(j));
+            }
+            JSONObject audio = o.optJSONObject("audio");
+            if (audio != null) {
+                r.audioBase = audio.optString("base");
+                JSONObject files = audio.optJSONObject("files");
+                if (files != null) r.audioPattern = files.optString("original", "{surah:03d}.mp3");
+            }
+            if (r.audioBase != null && !r.audioBase.isEmpty() && !r.surahs.isEmpty()) out.add(r);
+        }
+        return out;
+    }
+
+    /** Quran.com public API: Uthmani text of a surah. Returns list of verse texts. */
+    public static List<String> surahText(Context ctx, int surah) throws Exception {
+        String body = cachedGet(ctx, "surah_" + surah + ".json",
+                "https://api.quran.com/api/v4/quran/verses/uthmani?chapter_number=" + surah,
+                30L * 24 * 3600 * 1000);
+        JSONObject root = new JSONObject(body);
+        JSONArray verses = root.getJSONArray("verses");
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < verses.length(); i++) out.add(verses.getJSONObject(i).optString("text_uthmani").trim());
+        return out;
+    }
+
+    public static final class VerseHit {
+        public String verseKey, text;
+        public int surah, ayah;
+    }
+
+    /** Quran.com search. Note: language=ar returns 204; language=en works with Arabic queries. */
+    public static List<VerseHit> searchVerses(String query) throws Exception {
+        String url = "https://api.quran.com/api/v4/search?q=" + URLEncoder.encode(query, "UTF-8")
+                + "&size=20&language=en";
+        String body = httpGet(url);
+        List<VerseHit> out = new ArrayList<>();
+        if (body == null || body.trim().isEmpty()) return out;
+        JSONObject search = new JSONObject(body).optJSONObject("search");
+        if (search == null) return out;
+        JSONArray results = search.optJSONArray("results");
+        if (results == null) return out;
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject o = results.getJSONObject(i);
+            VerseHit h = new VerseHit();
+            h.verseKey = o.optString("verse_key");
+            h.text = o.optString("text");
+            String[] p = h.verseKey.split(":");
+            if (p.length == 2) { try { h.surah = Integer.parseInt(p[0]); h.ayah = Integer.parseInt(p[1]); } catch (Exception ignored) {} }
+            out.add(h);
+        }
+        return out;
+    }
+
+    // ---------- word-by-word tracking ----------
+    public static final class Word {
+        public int ayah, position;
+        public String text;
+    }
+    public static final class Timing {
+        public int ayah, word; // word=0 for ayah-level
+        public long startMs, endMs;
+        public int occurrence;
+    }
+
+    /** Quran.com words for a surah (Uthmani), paginated, cached 30 days. */
+    public static List<Word> surahWords(Context ctx, int surah) throws Exception {
+        List<Word> out = new ArrayList<>();
+        int page = 1;
+        while (page > 0 && page <= 20) {
+            String body = cachedGet(ctx, "words_" + surah + "_" + page + ".json",
+                    "https://api.quran.com/api/v4/verses/by_chapter/" + surah
+                            + "?words=true&word_fields=text_uthmani&per_page=50&page=" + page,
+                    30L * 24 * 3600 * 1000);
+            JSONObject root = new JSONObject(body);
+            JSONArray verses = root.getJSONArray("verses");
+            for (int i = 0; i < verses.length(); i++) {
+                JSONObject v = verses.getJSONObject(i);
+                int ayah = v.optInt("verse_number", out.size() + 1);
+                JSONArray words = v.optJSONArray("words");
+                if (words == null) continue;
+                for (int j = 0; j < words.length(); j++) {
+                    JSONObject w = words.getJSONObject(j);
+                    if (!"word".equals(w.optString("char_type_name"))) continue;
+                    Word word = new Word();
+                    word.ayah = ayah;
+                    word.position = w.optInt("position", j + 1);
+                    word.text = w.optString("text_uthmani", w.optString("text")).trim();
+                    if (!word.text.isEmpty()) out.add(word);
+                }
+            }
+            JSONObject pg = root.optJSONObject("pagination");
+            page = (pg != null && !pg.isNull("next_page")) ? pg.optInt("next_page", 0) : 0;
+        }
+        return out;
+    }
+
+    private static String sanitize(String s) { return s.replaceAll("[^A-Za-z0-9_-]", "_"); }
+
+    /** MP3Quran v4 word timings: [[ayah, word, startMs, endMs, occurrence], ...] */
+    public static List<Timing> wordTimings(Context ctx, String recitationCode, int surah) throws Exception {
+        String body = cachedGet(ctx, "wt_" + sanitize(recitationCode) + "_" + surah + ".json",
+                "https://api.mp3quran.net/v4/recitations/" + recitationCode + "/surahs/" + surah + "/word-timings",
+                30L * 24 * 3600 * 1000);
+        JSONObject data = new JSONObject(body).getJSONObject("data");
+        JSONArray words = data.getJSONArray("words");
+        List<Timing> out = new ArrayList<>();
+        for (int i = 0; i < words.length(); i++) {
+            JSONArray a = words.getJSONArray(i);
+            Timing t = new Timing();
+            t.ayah = a.optInt(0); t.word = a.optInt(1);
+            t.startMs = a.optLong(2); t.endMs = a.optLong(3); t.occurrence = a.optInt(4, 1);
+            if (t.ayah > 0 && t.word > 0) out.add(t);
+        }
+        return out;
+    }
+
+    /** MP3Quran v4 ayah timings: [[ayah, startMs, endMs], ...] (ayah 0 = intro/basmala) */
+    public static List<Timing> ayahTimings(Context ctx, String recitationCode, int surah) throws Exception {
+        String body = cachedGet(ctx, "at_" + sanitize(recitationCode) + "_" + surah + ".json",
+                "https://api.mp3quran.net/v4/recitations/" + recitationCode + "/surahs/" + surah + "/ayah-timings",
+                30L * 24 * 3600 * 1000);
+        JSONObject data = new JSONObject(body).getJSONObject("data");
+        JSONArray ayahs = data.getJSONArray("ayahs");
+        List<Timing> out = new ArrayList<>();
+        for (int i = 0; i < ayahs.length(); i++) {
+            JSONArray a = ayahs.getJSONArray(i);
+            Timing t = new Timing();
+            t.ayah = a.optInt(0); t.word = 0;
+            t.startMs = a.optLong(1); t.endMs = a.optLong(2);
+            if (t.ayah > 0) out.add(t);
+        }
+        return out;
+    }
+
+    /** Index of timing active at posMs (last with start <= pos), or -1. Timings sorted by start. */
+    public static int timingIndexAt(List<Timing> timings, long posMs) {
+        int lo = 0, hi = timings.size() - 1, ans = -1;
+        while (lo <= hi) {
+            int mid = (lo + hi) / 2;
+            if (timings.get(mid).startMs <= posMs) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+        }
+        return ans;
+    }
+
+    // ---------- adhkar / duas ----------
+    public static final class AdhkarItem {
+        public int number, repeat = 1;
+        public int chapterId;
+        public String text, reference, audioUrl, chapterTitle;
+    }
+
+    // ---------- Hisn al-Muslim (official hisnmuslim.com API) ----------
+    // Verified live 2026-12-27: index husn_ar.json lists 132 chapters
+    // (IDs 1..132); each /api/ar/{id}.json holds that chapter's items with
+    // ARABIC_TEXT, REPEAT and per-item AUDIO (267 numbered items in total,
+    // last item ID 267 in chapter 132). Audio is streamed, never rehosted.
+    public static final class HisnChapter {
+        public int id;
+        public String title, audioUrl;
+    }
+
+    public static List<HisnChapter> hisnIndex(Context ctx) throws Exception {
+        String body = cachedGet(ctx, "hisn_index.json",
+                "https://www.hisnmuslim.com/api/ar/husn_ar.json", 7L * 24 * 3600 * 1000);
+        JSONObject root = new JSONObject(body);
+        JSONArray arr = null;
+        java.util.Iterator<String> keys = root.keys();
+        while (keys.hasNext()) {
+            Object v = root.opt(keys.next());
+            if (v instanceof JSONArray) { arr = (JSONArray) v; break; }
+        }
+        if (arr == null) throw new Exception("hisn index empty");
+        List<HisnChapter> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.getJSONObject(i);
+            HisnChapter ch = new HisnChapter();
+            ch.id = o.optInt("ID", 0);
+            ch.title = o.optString("TITLE").trim();
+            ch.audioUrl = o.optString("AUDIO_URL").trim().replace("http://", "https://");
+            if (ch.id > 0 && !ch.title.isEmpty()) out.add(ch);
+        }
+        java.util.Collections.sort(out, new java.util.Comparator<HisnChapter>() {
+            @Override public int compare(HisnChapter a, HisnChapter b) { return a.id - b.id; }
+        });
+        return out;
+    }
+
+    /** One Hisn chapter's items from the official source (cached 7 days). */
+    public static List<AdhkarItem> hisnChapterItems(Context ctx, int chapterId) throws Exception {
+        String body = cachedGet(ctx, "adhkar_hisn_" + chapterId + ".json",
+                "https://www.hisnmuslim.com/api/ar/" + chapterId + ".json", 7L * 24 * 3600 * 1000);
+        JSONObject root = new JSONObject(body);
+        JSONArray arr = null; String title = "";
+        java.util.Iterator<String> keys = root.keys();
+        while (keys.hasNext()) {
+            String k = keys.next();
+            Object v = root.opt(k);
+            if (v instanceof JSONArray) { arr = (JSONArray) v; title = k; break; }
+        }
+        if (arr == null) throw new Exception("hisn chapter empty");
+        List<AdhkarItem> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject o = arr.getJSONObject(i);
+            AdhkarItem it = new AdhkarItem();
+            it.number = o.optInt("ID", i + 1);
+            it.chapterId = chapterId;
+            it.chapterTitle = title;
+            it.text = o.optString("ARABIC_TEXT").trim();
+            it.repeat = Math.max(1, o.optInt("REPEAT", 1));
+            if (it.number == 83) it.repeat = 7; // known data bug: text says seven times
+            it.reference = "حصن المسلم - " + title;
+            it.audioUrl = o.optString("AUDIO").trim().replace("http://", "https://");
+            if (!it.text.isEmpty()) out.add(it);
+        }
+        return out;
+    }
+
+    /**
+     * Next Hisn item in rotation (book order, chapter by chapter). Advances
+     * the persisted position only after a successful fetch, so consecutive
+     * popups never repeat the same item. Throws if unavailable (offline and
+     * nothing cached) so callers can fall back to the built-in duas.
+     */
+    public static synchronized AdhkarItem nextHisnPopupItem(Context ctx) throws Exception {
+        int chapter = Prefs.hisnChapter(ctx);
+        int index = Prefs.hisnItemIndex(ctx);
+        for (int guard = 0; guard < 140; guard++) {
+            List<AdhkarItem> items = hisnChapterItems(ctx, chapter);
+            if (index < items.size()) {
+                AdhkarItem it = items.get(index);
+                int nextChapter = chapter, nextIndex = index + 1;
+                if (nextIndex >= items.size()) {
+                    nextChapter = chapter >= 132 ? 1 : chapter + 1;
+                    nextIndex = 0;
+                }
+                Prefs.setHisnPosition(ctx, nextChapter, nextIndex);
+                return it;
+            }
+            chapter = chapter >= 132 ? 1 : chapter + 1;
+            index = 0;
+        }
+        throw new Exception("hisn rotation exhausted");
+    }
+
+    /** Warm the cache for the next rotation chapter (best effort). */
+    public static void prefetchHisnNext(Context ctx) {
+        try { hisnChapterItems(ctx, Prefs.hisnChapter(ctx)); } catch (Exception ignored) {}
+    }
+
+    /**
+     * Adhkar chapter text+audio. Primary: Mumin API (split morning/evening,
+     * Arabic reference + repeat, per-item Hisn al-Muslim audio).
+     * Fallback: official hisnmuslim.com chapter JSON.
+     * Mumin chapters: 27 morning, 28 evening, 29 sleep, 25 after prayer, 16-24 prayer duas.
+     */
+    public static List<AdhkarItem> adhkarChapter(Context ctx, int chapter) throws Exception {
+        try {
+            String body = cachedGet(ctx, "adhkar_mumin_" + chapter + ".json",
+                    "https://mumin.online/api/v1/duas/" + chapter + ".json", 7L * 24 * 3600 * 1000);
+            JSONObject root = new JSONObject(body);
+            JSONArray duas = root.getJSONArray("duas");
+            List<AdhkarItem> out = new ArrayList<>();
+            for (int i = 0; i < duas.length(); i++) {
+                JSONObject o = duas.getJSONObject(i);
+                AdhkarItem it = new AdhkarItem();
+                it.number = o.optInt("number", i + 1);
+                it.text = o.optString("arabic").trim();
+                it.repeat = Math.max(1, o.optInt("repeat", 1));
+                it.reference = o.optString("reference").trim();
+                it.audioUrl = o.optString("audioUrl").trim();
+                if (!it.text.isEmpty()) out.add(it);
+            }
+            if (!out.isEmpty()) return out;
+            throw new Exception("empty chapter");
+        } catch (Exception e) {
+            // Official Hisn al-Muslim fallback (combined morning/evening = 27, after prayer = 25, sleep = 28)
+            int hisnChapter = chapter == 28 || chapter == 29 ? (chapter == 29 ? 28 : 27) : chapter;
+            String body = cachedGet(ctx, "adhkar_hisn_" + hisnChapter + ".json",
+                    "https://www.hisnmuslim.com/api/ar/" + hisnChapter + ".json", 7L * 24 * 3600 * 1000);
+            JSONObject root = new JSONObject(body);
+            JSONArray arr = null;
+            java.util.Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                Object v = root.opt(keys.next());
+                if (v instanceof JSONArray) { arr = (JSONArray) v; break; }
+            }
+            if (arr == null) throw e;
+            List<AdhkarItem> out = new ArrayList<>();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                AdhkarItem it = new AdhkarItem();
+                it.number = o.optInt("ID", i + 1);
+                it.text = o.optString("ARABIC_TEXT").trim();
+                it.repeat = Math.max(1, o.optInt("REPEAT", 1));
+                if (it.number == 83) it.repeat = 7; // known data bug: text says seven times
+                it.reference = "حصن المسلم";
+                it.audioUrl = o.optString("AUDIO").trim().replace("http://", "https://");
+                if (!it.text.isEmpty()) out.add(it);
+            }
+            return out;
+        }
+    }
+}
