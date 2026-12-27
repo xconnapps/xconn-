@@ -24,7 +24,7 @@ echo "== aapt2 link =="
   -I "$ANDROID_JAR" \
   --java "$OUT/gen" \
   --min-sdk-version 21 --target-sdk-version 34 \
-  --version-code 6 --version-name 1.5 \
+  --version-code 7 --version-name 1.6 \
   -o "$OUT/unsigned.apk" \
   "$OUT"/compiled-res/*.flat
 
@@ -45,7 +45,10 @@ cp "$OUT/unsigned.apk" "$OUT/with-dex.apk"
 (cd "$OUT/dex" && zip -q ../with-dex.apk classes.dex)
 "$BT/zipalign" -f -p 4 "$OUT/with-dex.apk" "$OUT/aligned.apk"
 
-KEYSTORE="$OUT/debug.keystore"
+# Persistent signing key: in-place updates require the SAME key every
+# release, so the keystore lives outside the wiped build output dir and
+# is never committed to GitHub (see .gitignore). Back it up safely.
+KEYSTORE="${KEYSTORE:-$PWD/debug.keystore}"
 if [ ! -f "$KEYSTORE" ]; then
   "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android \
     -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \

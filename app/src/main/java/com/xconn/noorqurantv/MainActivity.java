@@ -32,6 +32,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -43,6 +44,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
@@ -85,6 +87,12 @@ public class MainActivity extends Activity {
     private String hisnChapterTitle = "";
     private Dialog exitDialog;
     private boolean exiting = false;
+    // in-app update state (v1.6)
+    private Dialog updateDialog;
+    private boolean updateChecking = false;
+    private boolean updateDownloading = false;
+    private final AtomicBoolean updateDownloadCancelled = new AtomicBoolean(false);
+    private TextView updateStatusView;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -111,6 +119,13 @@ public class MainActivity extends Activity {
             show("adhkarCategory", false);
         } else if (!Prefs.cityConfirmed(this)) show("setup", false); else show("home", false);
         startClockTicker();
+        // Automatic online update check on launch (throttled in Updater).
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!exiting && !"setup".equals(currentScreen) && Updater.autoCheckDue(MainActivity.this))
+                    checkForUpdates(false);
+            }
+        }, 2500);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -1613,6 +1628,31 @@ public class MainActivity extends Activity {
         });
         content.addView(animBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 52), Ui.dp(this, 6)));
         content.addView(muted("حركة بطيئة خفيفة للزخارف الإسلامية الذهبية على الخلفية السوداء؛ عطّلها إن لاحظت بطئًا على الرسيفر."));
+        content.addView(heading("التحديثات"));
+        content.addView(body("الإصدار الحالي: " + Updater.currentVersionName(this)
+                + " (" + Updater.currentVersionCode(this) + ")"));
+        final Button updateAutoBtn = Ui.button(this,
+                "التحقق التلقائي من التحديثات: " + (Updater.autoOn(this) ? "مفعّل" : "معطّل"), 15);
+        updateAutoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean on = !Updater.autoOn(MainActivity.this);
+                Updater.setAutoOn(MainActivity.this, on);
+                updateAutoBtn.setText("التحقق التلقائي من التحديثات: " + (on ? "مفعّل" : "معطّل"));
+                toast(on ? "سيتحقق التطبيق من التحديثات تلقائيًا عند التشغيل"
+                        : "أُوقف التحقق التلقائي؛ يمكنك التحقق يدويًا في أي وقت");
+            }
+        });
+        content.addView(updateAutoBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 50), Ui.dp(this, 6)));
+        Button updateCheckBtn = Ui.button(this, "التحقق من التحديثات الآن", 15);
+        updateCheckBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { checkForUpdates(true); }
+        });
+        content.addView(updateCheckBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 50), Ui.dp(this, 6)));
+        updateStatusView = muted(updateStatusText());
+        content.addView(updateStatusView);
+        content.addView(muted("يتحقق التطبيق عبر الإنترنت من مستودع GitHub الرسمي (xconnapps/xconn-) "
+                + "عند التشغيل مرة كل 8 ساعات كحد أقصى إن كان التحقق التلقائي مفعّلًا. "
+                + "عند توفر إصدار جديد تظهر نافذة بجميع إضافاته ومميزاته، ويمكنك تنزيله وتثبيته من داخل التطبيق مباشرة."));
         content.addView(heading("المدينة ومواقيت الصلاة"));
         Button cityBtn = Ui.button(this, "المدينة: " + Prefs.city(this).label() + "  (تعديل يدوي)", 16);
         cityBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { show("city", true); } });
@@ -1971,7 +2011,309 @@ public class MainActivity extends Activity {
             }
         });
         content.addView(test, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 54), Ui.dp(this, 6)));
-        content.addView(muted("xconn نور القرآن - إصدار 1.4 لأجهزة Android TV Box"));
+        content.addView(muted("xconn نور القرآن - إصدار " + Updater.currentVersionName(this) + " لأجهزة Android TV Box"));
+    }
+
+    // ---------- in-app online update (v1.6) ----------
+    private String updateStatusText() {
+        String st = Updater.lastStatus(this);
+        return "آخر تحقق: " + Updater.lastCheckLabel(this)
+                + (st == null || st.isEmpty() ? "" : "\n" + st);
+    }
+    private void refreshUpdateStatusView() {
+        if (updateStatusView != null && "settings".equals(currentScreen))
+            updateStatusView.setText(updateStatusText());
+    }
+
+    /**
+     * Check GitHub update.json. Manual checks always report a result;
+     * automatic launch checks stay silent unless a new, non-suppressed
+     * version is available (then the ornamental update dialog appears).
+     */
+    private void checkForUpdates(final boolean manual) {
+        if (updateChecking || exiting || isFinishing()) return;
+        updateChecking = true;
+        if (manual) toast("جارٍ التحقق من التحديثات...");
+        io.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    final Updater.Info info = Updater.fetch();
+                    final int current = Updater.currentVersionCode(MainActivity.this);
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            updateChecking = false;
+                            if (exiting || isFinishing()) return;
+                            if (info.versionCode > current) {
+                                Updater.recordCheck(MainActivity.this,
+                                        "يتوفر تحديث جديد: إصدار " + info.versionName
+                                                + (info.releaseDate.isEmpty() ? "" : " (" + info.releaseDate + ")"));
+                                refreshUpdateStatusView();
+                                if (manual || !Updater.isSuppressed(MainActivity.this, info))
+                                    showUpdateDialog(info);
+                            } else {
+                                Updater.recordCheck(MainActivity.this,
+                                        "أنت على أحدث إصدار (" + Updater.currentVersionName(MainActivity.this) + ")");
+                                refreshUpdateStatusView();
+                                if (manual) toast("أنت على أحدث إصدار: "
+                                        + Updater.currentVersionName(MainActivity.this));
+                            }
+                        }
+                    });
+                } catch (final Exception e) {
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            updateChecking = false;
+                            Updater.recordCheck(MainActivity.this,
+                                    "تعذّر التحقق من التحديثات؛ تحقق من اتصال الإنترنت وحاول مجددًا");
+                            refreshUpdateStatusView();
+                            if (manual && !exiting)
+                                toast("تعذّر التحقق من التحديثات؛ تحقق من اتصال الإنترنت وحاول مجددًا");
+                        }
+                    });
+                }
+            }
+        });
+    }
+
+    /**
+     * Ornamental «يتوفر تحديث جديد» dialog: new version, release date,
+     * notes and the FULL changelog (scrollable, D-pad friendly), with
+     * «تحديث الآن» / «لاحقًا» / «تخطي هذا الإصدار» (skip hidden when the
+     * update is mandatory). Download progress + cancel live in the dialog.
+     */
+    private void showUpdateDialog(final Updater.Info info) {
+        if (exiting || isFinishing()) return;
+        if (updateDialog != null && updateDialog.isShowing()) return;
+        final View previouslyFocused = getCurrentFocus();
+
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundResource(R.drawable.hero_bg);
+        frame.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        frame.addView(new OrnamentView(this), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout col = Ui.column(this);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setPadding(Ui.dp(this, 34), Ui.dp(this, 18), Ui.dp(this, 34), Ui.dp(this, 18));
+        LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(
+                Ui.dp(this, 150), Ui.dp(this, 150 * 7 / 15));
+        logoLp.gravity = Gravity.CENTER_HORIZONTAL;
+        col.addView(Ui.logo(this, 150), logoLp);
+
+        TextView title = Ui.text(this, "يتوفر تحديث جديد", 22, Ui.GOLD, true);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        col.addView(title);
+
+        StringBuilder sub = new StringBuilder();
+        sub.append("إصدار ").append(info.versionName)
+           .append("  •  إصدارك الحالي ").append(Updater.currentVersionName(this));
+        if (!info.releaseDate.isEmpty()) sub.append("  •  ").append(info.releaseDate);
+        if (info.mandatory) sub.append("\nهذا تحديث مهم يُنصح بتثبيته الآن");
+        TextView subView = Ui.text(this, sub.toString(), 15, Ui.TEXT, true);
+        subView.setGravity(Gravity.CENTER);
+        col.addView(subView);
+        if (info.notesAr != null && !info.notesAr.isEmpty()) {
+            TextView notes = Ui.text(this, info.notesAr, 14, Ui.MUTED, false);
+            notes.setGravity(Gravity.CENTER);
+            notes.setPadding(0, Ui.dp(this, 4), 0, 0);
+            col.addView(notes);
+        }
+
+        TextView changesTitle = Ui.text(this, "جميع الإضافات والمميزات في هذا التحديث:", 15, Ui.GOLD, true);
+        changesTitle.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 4));
+        col.addView(changesTitle);
+        ScrollView changesScroll = new ScrollView(this);
+        changesScroll.setFocusable(true);
+        changesScroll.setFocusableInTouchMode(true);
+        LinearLayout changes = Ui.column(this);
+        if (info.changelogAr.isEmpty()) {
+            changes.addView(Ui.text(this, "• تحسينات وإصلاحات عامة", 14, Ui.TEXT, false));
+        } else {
+            for (String item : info.changelogAr) {
+                TextView t = Ui.text(this, "• " + item, 14, Ui.TEXT, false);
+                t.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
+                changes.addView(t);
+            }
+        }
+        changesScroll.addView(changes);
+        int screenH = getResources().getDisplayMetrics().heightPixels;
+        col.addView(changesScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.min(Ui.dp(this, 230), screenH / 3)));
+
+        final ProgressBar progressBar = new ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressBar.setVisibility(View.GONE);
+        col.addView(progressBar, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 14), Ui.dp(this, 6)));
+        final TextView progressText = Ui.text(this, "", 14, Ui.GOLD, true);
+        progressText.setGravity(Gravity.CENTER);
+        progressText.setVisibility(View.GONE);
+        col.addView(progressText);
+
+        LinearLayout buttons = Ui.row(this);
+        buttons.setGravity(Gravity.CENTER);
+        final Button updateNow = Ui.button(this, "تحديث الآن", 16);
+        final Button later = Ui.button(this, "لاحقًا", 16);
+        final Button skip = Ui.button(this, "تخطي هذا الإصدار", 15);
+        final Button cancelDownload = Ui.button(this, "إلغاء التنزيل", 15);
+        cancelDownload.setVisibility(View.GONE);
+        final Button openInstallSettings = Ui.button(this, "فتح إعداد السماح بالتثبيت", 15);
+        openInstallSettings.setVisibility(View.GONE);
+
+        later.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Updater.snooze(MainActivity.this, info.versionCode);
+                if (updateDialog != null) updateDialog.dismiss();
+            }
+        });
+        skip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Updater.setSkippedVersion(MainActivity.this, info.versionCode);
+                toast("لن تظهر نافذة هذا الإصدار تلقائيًا؛ يمكنك التحقق يدويًا من الإعدادات");
+                if (updateDialog != null) updateDialog.dismiss();
+            }
+        });
+        cancelDownload.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { updateDownloadCancelled.set(true); }
+        });
+        openInstallSettings.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try { startActivity(Updater.unknownSourcesSettingsIntent(MainActivity.this)); }
+                catch (Exception e) { toast("تعذّر فتح إعداد التثبيت على هذا الرسيفر"); }
+            }
+        });
+        updateNow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (updateDownloading) return;
+                if (!Updater.canInstall(MainActivity.this)) {
+                    progressText.setVisibility(View.VISIBLE);
+                    progressText.setText("يلزم السماح لهذا التطبيق بتثبيت التطبيقات: افتح الإعداد، فعّل السماح، ثم ارجع واضغط «تحديث الآن»");
+                    openInstallSettings.setVisibility(View.VISIBLE);
+                    openInstallSettings.requestFocus();
+                    return;
+                }
+                startUpdateDownload(info, updateNow, later, skip,
+                        cancelDownload, progressBar, progressText);
+            }
+        });
+        // RTL row: «تحديث الآن» first (right), then لاحقًا / تخطي.
+        buttons.addView(updateNow, new LinearLayout.LayoutParams(Ui.dp(this, 200), Ui.dp(this, 54)));
+        LinearLayout.LayoutParams laterLp = new LinearLayout.LayoutParams(Ui.dp(this, 160), Ui.dp(this, 54));
+        laterLp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
+        buttons.addView(later, laterLp);
+        if (!info.mandatory)
+            buttons.addView(skip, new LinearLayout.LayoutParams(Ui.dp(this, 210), Ui.dp(this, 54)));
+        col.addView(buttons);
+        LinearLayout extra = Ui.row(this);
+        extra.setGravity(Gravity.CENTER);
+        extra.addView(cancelDownload, new LinearLayout.LayoutParams(Ui.dp(this, 220), Ui.dp(this, 50)));
+        extra.addView(openInstallSettings, new LinearLayout.LayoutParams(Ui.dp(this, 300), Ui.dp(this, 50)));
+        col.addView(extra);
+
+        frame.addView(col, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+        frame.addView(new PopupBorderView(this), new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        updateDialog = new Dialog(this);
+        updateDialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        updateDialog.setContentView(frame);
+        updateDialog.setCancelable(true);
+        updateDialog.setCanceledOnTouchOutside(false);
+        if (updateDialog.getWindow() != null) {
+            updateDialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            updateDialog.getWindow().setDimAmount(0.72f);
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            int width = Math.min(Ui.dp(this, 760), (int) (screenW * 0.88f));
+            updateDialog.getWindow().setLayout(width,
+                    android.view.WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+        updateDialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN
+                        && (keyCode == KeyEvent.KEYCODE_BACK
+                        || keyCode == KeyEvent.KEYCODE_ESCAPE)) {
+                    if (updateDownloading) updateDownloadCancelled.set(true);
+                    else Updater.snooze(MainActivity.this, info.versionCode);
+                    d.dismiss();
+                    return true;
+                }
+                return false;
+            }
+        });
+        updateDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(DialogInterface d) {
+                updateDialog = null;
+                if (!exiting && previouslyFocused != null) previouslyFocused.requestFocus();
+            }
+        });
+        updateDialog.show();
+        updateNow.requestFocus();
+    }
+
+    private void startUpdateDownload(final Updater.Info info, final Button updateNow,
+                                     final Button later, final Button skip,
+                                     final Button cancelDownload, final ProgressBar progressBar,
+                                     final TextView progressText) {
+        updateDownloading = true;
+        updateDownloadCancelled.set(false);
+        updateNow.setEnabled(false); later.setEnabled(false); skip.setEnabled(false);
+        cancelDownload.setVisibility(View.VISIBLE);
+        progressBar.setVisibility(View.VISIBLE);
+        progressBar.setProgress(0);
+        progressText.setVisibility(View.VISIBLE);
+        progressText.setText("جارٍ تنزيل التحديث... 0%");
+        io.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    final java.io.File apk = Updater.cachedMatches(MainActivity.this, info)
+                            ? Updater.updateFile(MainActivity.this)
+                            : Updater.download(MainActivity.this, info,
+                                    new Updater.ProgressListener() {
+                                        @Override public void onProgress(final int percent,
+                                                                         long done, long total) {
+                                            ui.post(new Runnable() {
+                                                @Override public void run() {
+                                                    progressBar.setProgress(percent);
+                                                    progressText.setText("جارٍ تنزيل التحديث... " + percent + "%");
+                                                }
+                                            });
+                                        }
+                                    }, updateDownloadCancelled);
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            updateDownloading = false;
+                            progressBar.setProgress(100);
+                            progressText.setText("اكتمل التنزيل والتحقق؛ سيفتح مثبّت أندرويد الآن");
+                            cancelDownload.setVisibility(View.GONE);
+                            try {
+                                Player.stopAll();
+                                PopupAudio.stop();
+                                Updater.launchInstaller(MainActivity.this, apk);
+                                if (updateDialog != null) updateDialog.dismiss();
+                            } catch (Exception e) {
+                                progressText.setText("تعذّر فتح مثبّت التطبيقات على هذا الرسيفر");
+                                updateNow.setEnabled(true); later.setEnabled(true); skip.setEnabled(true);
+                            }
+                        }
+                    });
+                } catch (final Exception e) {
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            updateDownloading = false;
+                            cancelDownload.setVisibility(View.GONE);
+                            updateNow.setEnabled(true); later.setEnabled(true); skip.setEnabled(true);
+                            if ("cancelled".equals(e.getMessage())) {
+                                progressText.setText("أُلغي تنزيل التحديث");
+                            } else {
+                                progressText.setText("تعذّر تنزيل التحديث؛ تحقق من اتصال الإنترنت وحاول مجددًا");
+                            }
+                        }
+                    });
+                }
+            }
+        });
     }
 
     private LinearLayout timeRow(String label, final String hourKey, final String minKey, final int hour, final int minute) {
