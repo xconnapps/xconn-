@@ -23,10 +23,30 @@ public class OrnateButton extends Button {
     // The button owns its text colour so a later setTextColor() accent
     // (e.g. gold Ramadan/prayer cards) can never leave light text on gold.
     private boolean accentText = false;
+    // Phone only: cache gradients (allocating one per draw per button
+    // janks long lists); TV path unchanged.
+    private final boolean phone = DeviceMode.isPhone(getContext());
+    private LinearGradient cachedGrad; private int cachedGradKey = -1;
+    private boolean lastHot = false;
+    private LinearGradient grad(int top, int bottom, float h) {
+        if (!phone) return new LinearGradient(0, 0, 0, h, top, bottom, Shader.TileMode.CLAMP);
+        int key = top ^ bottom ^ (int) h;
+        if (cachedGrad == null || cachedGradKey != key) {
+            cachedGrad = new LinearGradient(0, 0, 0, h, top, bottom, Shader.TileMode.CLAMP);
+            cachedGradKey = key;
+        }
+        return cachedGrad;
+    }
     public void setAccentText(boolean accent) { accentText = accent; applyTextColor(); }
     private void applyTextColor() {
         boolean hot = isFocused() || isPressed();
-        super.setTextColor(hot ? 0xFF0A0700 : (accentText ? Ui.GOLD : Ui.TEXT));
+        if (phone) {
+            // Phone: pressed/focused = rich gold plaque with cream
+            // text (Ali: no black selection on phone). TV unchanged.
+            super.setTextColor(hot ? 0xFFFFF8DC : (accentText ? Ui.GOLD : Ui.TEXT));
+        } else {
+            super.setTextColor(hot ? 0xFF0A0700 : (accentText ? Ui.GOLD : Ui.TEXT));
+        }
     }
     @Override protected void onFocusChanged(boolean gainFocus, int direction, android.graphics.Rect previouslyFocusedRect) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
@@ -74,6 +94,7 @@ public class OrnateButton extends Button {
 
     @Override protected void onDraw(Canvas canvas) {
         float w = getWidth(), h = getHeight();
+        if (phone && w > 0 && h > 0) { drawPhonePlaque(canvas, w, h); super.onDraw(canvas); return; }
         if (w > 0 && h > 0) {
             boolean focused = isFocused();
             boolean pressed = isPressed();
@@ -88,14 +109,11 @@ public class OrnateButton extends Button {
             }
             plaquePath(m, m, w - 2 * m, h - 2 * m);
             if (focused) {
-                fill.setShader(new LinearGradient(0, 0, 0, h,
-                        Color.parseColor("#FFE27A"), Color.parseColor("#F5B301"), Shader.TileMode.CLAMP));
+                fill.setShader(grad(Color.parseColor("#FFE27A"), Color.parseColor("#F5B301"), h));
             } else if (pressed) {
-                fill.setShader(new LinearGradient(0, 0, 0, h,
-                        Color.parseColor("#FFD54A"), Color.parseColor("#E8A90C"), Shader.TileMode.CLAMP));
+                fill.setShader(grad(Color.parseColor("#FFD54A"), Color.parseColor("#E8A90C"), h));
             } else {
-                fill.setShader(new LinearGradient(0, 0, 0, h,
-                        Color.parseColor("#262017"), Color.parseColor("#14110B"), Shader.TileMode.CLAMP));
+                fill.setShader(grad(Color.parseColor("#262017"), Color.parseColor("#14110B"), h));
             }
             canvas.drawPath(path, fill);
             stroke.setStrokeWidth(dp(focused ? 3f : 1.5f));
@@ -123,9 +141,57 @@ public class OrnateButton extends Button {
         super.onDraw(canvas);
     }
 
+    /** Phone plaque: same ornate gold identity as the receiver, but a
+     *  clearly visible rounded box (the pointed TV plaque blended into
+     *  the phone background) and a beautiful gold pressed state with
+     *  cream text instead of black. TV drawing is untouched. */
+    private void drawPhonePlaque(Canvas canvas, float w, float h) {
+        boolean hot = isFocused() || isPressed();
+        float m = dp(1.5f);
+        float r = dp(10);
+        android.graphics.RectF box = new android.graphics.RectF(m, m, w - m, h - m);
+        if (hot) {
+            // soft outer glow
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(dp(4f));
+            stroke.setColor(Color.parseColor("#FFC400"));
+            stroke.setAlpha(110);
+            canvas.drawRoundRect(new android.graphics.RectF(dp(0.5f), dp(0.5f), w - dp(0.5f), h - dp(0.5f)), r, r, stroke);
+            stroke.setAlpha(255);
+            fill.setShader(grad(Color.parseColor("#C98F12"), Color.parseColor("#7A4D00"), h));
+        } else {
+            fill.setShader(grad(Color.parseColor("#2A2113"), Color.parseColor("#14100A"), h));
+        }
+        canvas.drawRoundRect(box, r, r, fill);
+        stroke.setStyle(Paint.Style.STROKE);
+        stroke.setStrokeWidth(dp(hot ? 2f : 1.5f));
+        stroke.setColor(Color.parseColor(hot ? "#FFE27A" : "#C49A45"));
+        canvas.drawRoundRect(box, r, r, stroke);
+        // inner engraved gold line, as on the receiver
+        float im = dp(5);
+        if (w > dp(70) && h > dp(30)) {
+            inner.setStyle(Paint.Style.STROKE);
+            inner.setStrokeWidth(Math.max(1f, dp(0.8f)));
+            inner.setColor(Color.parseColor(hot ? "#FFE9A8" : "#6B551F"));
+            inner.setAlpha(hot ? 200 : 220);
+            canvas.drawRoundRect(new android.graphics.RectF(im, im, w - im, h - im),
+                    dp(7), dp(7), inner);
+        }
+        // small eight-point stars near the ends, as on the receiver
+        if (w > dp(150)) {
+            inner.setColor(Color.parseColor(hot ? "#FFF3C4" : "#D9B45B"));
+            inner.setAlpha(hot ? 220 : 180);
+            float sr = Math.min(dp(7), h * 0.18f);
+            star(canvas, dp(18), h / 2f, sr, inner);
+            star(canvas, w - dp(18), h / 2f, sr, inner);
+        }
+    }
+
     @Override protected void drawableStateChanged() {
         super.drawableStateChanged();
         applyTextColor();
-        invalidate();
+        boolean hot = isFocused() || isPressed();
+        if (!phone || hot != lastHot) invalidate();
+        lastHot = hot;
     }
 }

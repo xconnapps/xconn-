@@ -12,6 +12,7 @@ import android.provider.Settings;
 
 public class ReminderReceiver extends BroadcastReceiver {
     @Override public void onReceive(final Context ctx, Intent intent) {
+        Lang.code(ctx);
         final String type = intent.getStringExtra("type");
         String title = intent.getStringExtra("title");
         String body = intent.getStringExtra("body");
@@ -19,7 +20,7 @@ public class ReminderReceiver extends BroadcastReceiver {
         final int openItem = intent.getIntExtra("open_item", 0);
         final String audioUrl = intent.getStringExtra("audio_url");
         final String ttsText = intent.getStringExtra("tts_text");
-        if (title == null) title = "xconn نور القرآن";
+        if (title == null) title = Lang.s("xconn نور القرآن");
         if (body == null) body = "";
         final String fTitle = title, fBody = body;
 
@@ -39,8 +40,8 @@ public class ReminderReceiver extends BroadcastReceiver {
                     int item = 0;
                     try {
                         Api.AdhkarItem it = Api.nextHisnPopupItem(ctx);
-                        t = "حصن المسلم - " + it.chapterTitle;
-                        b = it.text + "\nالتكرار: " + it.repeat + " - " + it.reference;
+                        t = Lang.s("حصن المسلم") + " - " + Lang.hisnTitle(it.chapterId, it.chapterTitle);
+                        b = it.text + Lang.s("\nالتكرار: ") + it.repeat + " - " + Lang.s(it.reference);
                         a = "hisn:" + it.chapterId;
                         item = it.number;
                         au = it.audioUrl;
@@ -87,9 +88,9 @@ public class ReminderReceiver extends BroadcastReceiver {
         if (nm == null) return;
         String channelId = "reminders";
         if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel ch = new NotificationChannel(channelId, "تنبيهات القرآن والصلاة",
+            NotificationChannel ch = new NotificationChannel(channelId, Lang.s("تنبيهات القرآن والصلاة"),
                     NotificationManager.IMPORTANCE_HIGH);
-            ch.setDescription("آية اليوم والدعاء ومواقيت الصلاة");
+            ch.setDescription(Lang.s("آية اليوم والدعاء ومواقيت الصلاة"));
             nm.createNotificationChannel(ch);
         }
         Intent popup = new Intent(ctx, PopupActivity.class);

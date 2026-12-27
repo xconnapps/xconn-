@@ -21,6 +21,7 @@ public class OverlayService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        Lang.code(this);
         String title = intent != null ? intent.getStringExtra("title") : null;
         final String body = intent != null ? intent.getStringExtra("body") : null;
         final String type = intent != null ? intent.getStringExtra("type") : null;
@@ -28,7 +29,7 @@ public class OverlayService extends Service {
         final int openItem = intent != null ? intent.getIntExtra("open_item", 0) : 0;
         final String audioUrl = intent != null ? intent.getStringExtra("audio_url") : null;
         final String ttsText = intent != null ? intent.getStringExtra("tts_text") : null;
-        final String fTitle = title == null ? "xconn نور القرآن" : title;
+        final String fTitle = title == null ? Lang.s("xconn نور القرآن") : title;
         final String fBody = body == null ? "" : body;
         remove();
         try {

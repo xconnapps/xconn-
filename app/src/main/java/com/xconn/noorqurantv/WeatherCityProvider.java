@@ -24,7 +24,7 @@ public final class WeatherCityProvider {
     public static final String EXPECTED_LABEL = "Weather Forecast";
     public static final class Detected {
         public String pkg, label, versionName; public int versionCode;
-        public String describe(){return label+" - "+pkg+" - إصدار "+versionName+" ("+versionCode+")";}
+        public String describe(){return label+" - "+pkg+Lang.s(" - إصدار ")+versionName+" ("+versionCode+")";}
     }
     public static final class Result {
         public List<Detected> detected = new ArrayList<>();
@@ -60,22 +60,22 @@ public final class WeatherCityProvider {
     public static Result sync(Context ctx){
         Result r=new Result(); r.detected=detect(ctx);
         if(r.detected.isEmpty()){
-            r.statusArabic="لم يُعثر على تطبيق Weather Forecast ولا على الحزمة المرشحة "+CANDIDATE_PACKAGE
-                +" على هذا الجهاز. تبقى المدينة اليدوية مستخدمة. أرسل لقطة من معلومات التطبيق (الاسم والحزمة) للتأكيد.";
+            r.statusArabic=Lang.s("لم يُعثر على تطبيق Weather Forecast ولا على الحزمة المرشحة ")+CANDIDATE_PACKAGE
+                +Lang.s(" على هذا الجهاز. تبقى المدينة اليدوية مستخدمة. أرسل لقطة من معلومات التطبيق (الاسم والحزمة) للتأكيد.");
             return r;
         }
         StringBuilder found=new StringBuilder();
-        for(Detected d:r.detected){ if(found.length()>0)found.append("؛ "); found.append(d.describe()); }
+        for(Detected d:r.detected){ if(found.length()>0)found.append(Lang.s("؛ ")); found.append(d.describe()); }
         for(Detected d:r.detected){
             String raw=cityFromExportedProviders(ctx,d.pkg);
             if(raw!=null && !raw.trim().isEmpty()){ r.rawCity=raw.trim(); r.city=matchCity(r.rawCity); break; }
         }
         if(r.city!=null){
-            r.statusArabic="تم العثور على: "+found+". حصلنا على المدينة «"+r.rawCity+"» من واجهة عامة وتم تعيينها: "+r.city.label()+".";
+            r.statusArabic=Lang.s("تم العثور على: ")+found+Lang.s(". حصلنا على المدينة «")+r.rawCity+Lang.s("» من واجهة عامة وتم تعيينها: ")+r.city.label()+".";
         }else if(r.rawCity!=null){
-            r.statusArabic="تم العثور على: "+found+". أعادت واجهة عامة قيمة «"+r.rawCity+"» لكنها لا تطابق مدينة معروفة لدينا، فبقيت المدينة اليدوية.";
+            r.statusArabic=Lang.s("تم العثور على: ")+found+Lang.s(". أعادت واجهة عامة قيمة «")+r.rawCity+Lang.s("» لكنها لا تطابق مدينة معروفة لدينا، فبقيت المدينة اليدوية.");
         }else{
-            r.statusArabic="تم العثور على: "+found+". لكن التطبيق لا يتيح مدينته المختارة عبر واجهة عامة (لا يسمح أندرويد بقراءة بياناته الخاصة)، فتبقى المدينة اليدوية مستخدمة ويمكنك تعديلها أعلاه. للتأكيد أرسل لقطة معلومات التطبيق لتطبيق الطقس تُظهر اسم الحزمة.";
+            r.statusArabic=Lang.s("تم العثور على: ")+found+Lang.s(". لكن التطبيق لا يتيح مدينته المختارة عبر واجهة عامة (لا يسمح أندرويد بقراءة بياناته الخاصة)، فتبقى المدينة اليدوية مستخدمة ويمكنك تعديلها أعلاه. للتأكيد أرسل لقطة معلومات التطبيق لتطبيق الطقس تُظهر اسم الحزمة.");
         }
         return r;
     }

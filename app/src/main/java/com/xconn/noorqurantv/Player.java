@@ -115,7 +115,7 @@ public final class Player {
                 @Override public boolean onError(MediaPlayer p, int what, int extra) {
                     if (p != mp) return true;
                     preparing = false;
-                    if (listener != null) listener.onError("تعذّر تشغيل الصوت. تحقق من اتصال الإنترنت وحاول مرة أخرى.");
+                    if (listener != null) listener.onError(Lang.s("تعذّر تشغيل الصوت. تحقق من اتصال الإنترنت وحاول مرة أخرى."));
                     notifyState();
                     return true;
                 }
@@ -125,7 +125,7 @@ public final class Player {
             Prefs.addRecent(ctx, r.code + "|" + surahNumber + "|" + r.reciterName);
         } catch (Exception e) {
             preparing = false;
-            if (listener != null) listener.onError("تعذّر تشغيل الصوت: " + e.getMessage());
+            if (listener != null) listener.onError(Lang.s("تعذّر تشغيل الصوت: ") + e.getMessage());
         }
         notifyState();
     }
@@ -161,7 +161,7 @@ public final class Player {
                 @Override public boolean onError(MediaPlayer p, int what, int extra) {
                     if (p != mp) return true;
                     preparing = false;
-                    if (listener != null) listener.onError("تعذّر تشغيل الصوت. تحقق من اتصال الإنترنت وحاول مرة أخرى.");
+                    if (listener != null) listener.onError(Lang.s("تعذّر تشغيل الصوت. تحقق من اتصال الإنترنت وحاول مرة أخرى."));
                     notifyState();
                     return true;
                 }
@@ -169,7 +169,7 @@ public final class Player {
             mp.prepareAsync();
         } catch (Exception e) {
             preparing = false;
-            if (listener != null) listener.onError("تعذّر تشغيل الصوت: " + e.getMessage());
+            if (listener != null) listener.onError(Lang.s("تعذّر تشغيل الصوت: ") + e.getMessage());
         }
         notifyState();
     }

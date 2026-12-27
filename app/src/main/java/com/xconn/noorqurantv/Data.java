@@ -35,14 +35,14 @@ public final class Data {
         "MMMMMMMMMM" + "MMMMMMMDDM" + "MMMMMMMMMD" + "MMMM";
 
     public static String revelationName(int surah) {
-        return REVELATION.charAt(surah - 1) == 'D' ? "مدنية" : "مكية";
+        return Lang.s(REVELATION.charAt(surah - 1) == 'D' ? "مدنية" : "مكية");
     }
 
     public static final class City {
         public final String name, country, tz;
         public final double lat, lon;
         public City(String n, String c, double la, double lo, String t) { name=n; country=c; lat=la; lon=lo; tz=t; }
-        public String label() { return name + " - " + country; }
+        public String label() { return Lang.s(name) + " - " + Lang.s(country); }
         public String serialize() { return name + "|" + country + "|" + lat + "|" + lon + "|" + tz; }
         public static City parse(String s) {
             if (s == null) return null;

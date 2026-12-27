@@ -26,32 +26,55 @@ public final class Ui {
     public static TextView text(Context c, String s, float sp, int color, boolean bold) {
         TextView t = new TextView(c);
         t.setText(s);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        // v1.10.4 mushaf font (Amiri): glyphs sit a little small, so
+        // +12% size; its line box is ~1.76em, so 0.95 spacing keeps
+        // tashkeel clear without inflating panels. Layout/colours of
+        // the TV shell are otherwise untouched.
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * 1.12f);
         t.setTextColor(color);
         t.setGravity(Gravity.RIGHT);
         t.setLayoutDirection(Lang.rtl(c) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         if (!Lang.rtl(c)) t.setGravity(Gravity.LEFT);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setLineSpacing(0, 1.15f);
+        t.setTypeface(bold ? Fonts.bold(c) : Fonts.regular(c));
+        t.setIncludeFontPadding(false);
+        t.setLineSpacing(0, 0.95f);
         return t;
     }
     public static Button button(Context c, String s, float sp) {
         Button b = new OrnateButton(c);
         b.setText(s);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        boolean phone = DeviceMode.isPhone(c);
+        // Phone: text as designed (callers already size for phone);
+        // the old +1.5sp made every box look huge and wrap. TV: as-is.
+        // v1.10.4 Amiri Bold mushaf font: +8% (glyphs sit small) and
+        // tight 0.82 line spacing so two-line cards (title + subtitle)
+        // still fit their fixed heights on TV and phone, no clipping.
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp * 1.08f);
+        b.setIncludeFontPadding(false);
+        b.setLineSpacing(0, 0.82f);
         // Text colour is owned by OrnateButton (near-black on gold when
         // focused/pressed, light/gold otherwise) for high contrast.
-        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTypeface(Fonts.bold(c));
         b.setFocusable(true);
-        b.setFocusableInTouchMode(true);
+        // Phone: touch must not leave the button focused (gold fill +
+        // scale) after a tap; pressed state gives instant feedback.
+        b.setFocusableInTouchMode(!phone);
         b.setGravity(Gravity.CENTER);
         b.setLayoutDirection(Lang.rtl(c) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        b.setPadding(dp(c, 10), dp(c, 3), dp(c, 10), dp(c, 3));
-        b.setMinHeight(dp(c, 34));
-        b.setMinimumHeight(dp(c, 34));
+        if (phone) {
+            b.setPadding(dp(c, 10), dp(c, 6), dp(c, 10), dp(c, 6));
+            b.setMinHeight(dp(c, 48));
+            b.setMinimumHeight(dp(c, 48));
+            b.setStateListAnimator(null);
+        } else {
+            b.setPadding(dp(c, 10), dp(c, 3), dp(c, 10), dp(c, 3));
+            b.setMinHeight(dp(c, 34));
+            b.setMinimumHeight(dp(c, 34));
+        }
         b.setAllCaps(false);
-        b.setElevation(dp(c, 2));
-        b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+        // Phone: no per-button shadow (247 shadows = scroll jank).
+        b.setElevation(phone ? 0 : dp(c, 2));
+        if (!phone) b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override public void onFocusChange(View v, boolean focused) {
                 float scale = focused ? 1.02f : 1.0f;
                 v.animate().scaleX(scale).scaleY(scale).setDuration(120).start();
@@ -64,7 +87,7 @@ public final class Ui {
     public static ImageView logo(Context c, int widthDp) {
         ImageView iv = new ImageView(c);
         iv.setImageResource(R.drawable.logo_lockup);
-        iv.setContentDescription("شعار xconn نور القرآن");
+        iv.setContentDescription(Lang.s("شعار xconn نور القرآن"));
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(c, widthDp), dp(c, widthDp * 7 / 15)));
         return iv;
@@ -73,7 +96,7 @@ public final class Ui {
     public static ImageView lockup(Context c, int widthDp) {
         ImageView iv = new ImageView(c);
         iv.setImageResource(R.drawable.logo_lockup);
-        iv.setContentDescription("xconn نور القرآن");
+        iv.setContentDescription(Lang.s("xconn نور القرآن"));
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(c, widthDp), dp(c, widthDp * 7 / 15)));
         return iv;
@@ -84,7 +107,8 @@ public final class Ui {
     }
     public static Button navButton(Context c, String s) {
         Button b = button(c, s, 12);
-        b.setPadding(dp(c, 4), dp(c, 3), dp(c, 4), dp(c, 3));
+        if (DeviceMode.isPhone(c)) b.setPadding(dp(c, 12), dp(c, 6), dp(c, 12), dp(c, 6));
+        else b.setPadding(dp(c, 4), dp(c, 3), dp(c, 4), dp(c, 3));
         b.setSingleLine(true);
         return b;
     }
@@ -92,7 +116,7 @@ public final class Ui {
     public static ImageView logoMark(Context c, int sizeDp) {
         ImageView iv = new ImageView(c);
         iv.setImageResource(R.drawable.logo_mark);
-        iv.setContentDescription("شعار xconn");
+        iv.setContentDescription(Lang.s("شعار xconn"));
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
         return iv;
@@ -100,8 +124,13 @@ public final class Ui {
     public static LinearLayout panel(Context c, boolean hero) {
         LinearLayout l = column(c);
         l.setBackgroundResource(hero ? R.drawable.hero_bg : R.drawable.panel_bg);
-        l.setPadding(dp(c, 10), dp(c, 6), dp(c, 10), dp(c, 6));
-        l.setElevation(dp(c, hero ? 8 : 4));
+        if (DeviceMode.isPhone(c)) {
+            l.setPadding(dp(c, 12), dp(c, 8), dp(c, 12), dp(c, 8));
+            l.setElevation(0);
+        } else {
+            l.setPadding(dp(c, 10), dp(c, 6), dp(c, 10), dp(c, 6));
+            l.setElevation(dp(c, hero ? 8 : 4));
+        }
         return l;
     }
     public static LinearLayout column(Context c) {

@@ -20,6 +20,14 @@ public class OrnamentView extends View {
     private final Path star = new Path();
     private boolean running = false;
     private long startMs = System.currentTimeMillis();
+    // Phone only: lighter animation so scrolling stays smooth.
+    private final boolean phone = DeviceMode.isPhone(getContext());
+    private long scrollPauseUntilMs = 0;
+    /** Phone: freeze ornament redraws briefly while list scrolls. */
+    public void pauseForScroll() {
+        if (!phone) return;
+        scrollPauseUntilMs = System.currentTimeMillis() + 180;
+    }
 
     public OrnamentView(Context c) {
         super(c);
@@ -74,7 +82,9 @@ public class OrnamentView extends View {
         if (w == 0 || h == 0) return;
         float density = getResources().getDisplayMetrics().density;
         double t = running ? (System.currentTimeMillis() - startMs) / 1000.0 : 0;
-        float spacing = 132f * density;
+        if (phone && System.currentTimeMillis() < scrollPauseUntilMs)
+            t = (scrollPauseUntilMs - 180 - startMs) / 1000.0;
+        float spacing = (phone ? 168f : 132f) * density;
         float driftX = (float) (Math.sin(t * 0.22) * 12f * density);
         float driftY = (float) (Math.cos(t * 0.18) * 10f * density);
         stroke.setStrokeWidth(Math.max(1f, 1.1f * density));
@@ -97,6 +107,7 @@ public class OrnamentView extends View {
                 float pulse = spacing * (0.40f + 0.035f * (float) Math.sin(t * 1.8 + phase));
                 stroke.setAlpha(16);
                 canvas.drawCircle(cx, cy, pulse, stroke);
+                if (phone) continue; // phone: skip diamond/arc detail
                 // diamond + arabesque arc at lattice midpoint (alternating)
                 float mx = cx + spacing / 2f, my = cy + spacing / 2f;
                 stroke.setAlpha(26);
@@ -124,7 +135,7 @@ public class OrnamentView extends View {
         }
         // Larger slowly rotating corner medallions
         stroke.setStrokeWidth(Math.max(1f, 1.4f * density));
-        float mr = 92f * density;
+        float mr = (phone ? 64f : 92f) * density;
         float[][] corners = {{0, 0}, {w, 0}, {0, h}, {w, h}};
         for (int i = 0; i < corners.length; i++) {
             stroke.setAlpha(64);
@@ -133,6 +144,11 @@ public class OrnamentView extends View {
             canvas.drawCircle(corners[i][0], corners[i][1], mr * 1.28f, stroke);
             canvas.drawCircle(corners[i][0], corners[i][1], mr * 0.62f, stroke);
         }
-        if (running) postInvalidateDelayed(33); // ~30fps cap for old TV boxes
+        if (running) {
+            if (phone) {
+                long wait = Math.max(100, scrollPauseUntilMs - System.currentTimeMillis());
+                postInvalidateDelayed(wait); // phone ~10fps, paused in scroll
+            } else postInvalidateDelayed(33); // ~30fps cap for old TV boxes
+        }
     }
 }

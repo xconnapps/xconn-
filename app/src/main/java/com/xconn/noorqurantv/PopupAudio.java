@@ -148,7 +148,7 @@ public final class PopupAudio {
                 @Override public void onPrepared(MediaPlayer p) {
                     synchronized (PopupAudio.class) {
                         if (gen != generation || p != mp) return;
-                        lastStatus = "يعمل الصوت الآن";
+                        lastStatus = Lang.s("يعمل الصوت الآن");
                         try { p.setVolume(volume, volume); p.start(); }
                         catch (Exception ignored) {}
                     }

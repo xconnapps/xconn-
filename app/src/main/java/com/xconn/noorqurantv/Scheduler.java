@@ -92,12 +92,13 @@ public final class Scheduler {
     }
 
     public static void scheduleAll(Context ctx) {
+        Lang.code(ctx);
         // Verse / dua daily popups
         cancel(ctx, 1001); cancel(ctx, 1002);
         if (Prefs.verseOn(ctx)) {
             String[] v = verseForToday();
             setAlarm(ctx, nextDaily(Prefs.verseHour(ctx), Prefs.verseMin(ctx)),
-                    pending(ctx, 1001, TYPE_VERSE, "آية اليوم", v[0] + "\n" + v[1]));
+                    pending(ctx, 1001, TYPE_VERSE, Lang.s("آية اليوم"), v[0] + "\n" + Lang.s(v[1])));
         }
         cancel(ctx, 1005);
         if (Prefs.duaOn(ctx) && Prefs.duaMode(ctx) == 0) {
@@ -106,7 +107,7 @@ public final class Scheduler {
             String[] d = Prefs.verseDuaPopupOn(ctx) && Calendar.getInstance().get(Calendar.DAY_OF_YEAR) % 2 == 0
                     ? verseDuaForSlot(Calendar.getInstance().get(Calendar.DAY_OF_YEAR)) : duaForToday();
             setAlarm(ctx, nextDaily(Prefs.duaHour(ctx), Prefs.duaMin(ctx)),
-                    pending(ctx, 1002, TYPE_DUA, "دعاء وذكر", d[0] + "\n" + d[1],
+                    pending(ctx, 1002, TYPE_DUA, Lang.s("دعاء وذكر"), d[0] + "\n" + Lang.s(d[1]),
                             Prefs.hisnPopupOn(ctx) ? "hisn" : "quranic"));
         } else if (Prefs.duaOn(ctx)) {
             scheduleDuaInterval(ctx);
@@ -115,13 +116,13 @@ public final class Scheduler {
         cancel(ctx, 1003); cancel(ctx, 1004);
         if (Prefs.adhkarMorningOn(ctx)) {
             setAlarm(ctx, nextDaily(Prefs.adhkarMorningHour(ctx), Prefs.adhkarMorningMin(ctx)),
-                    pending(ctx, 1003, TYPE_ADHKAR_MORNING, "أذكار الصباح",
-                            "حان وقت أذكار الصباح - افتح قسم الأذكار والأدعية للقراءة والاستماع", "morning"));
+                    pending(ctx, 1003, TYPE_ADHKAR_MORNING, Lang.s("أذكار الصباح"),
+                            Lang.s("حان وقت أذكار الصباح - افتح قسم الأذكار والأدعية للقراءة والاستماع"), "morning"));
         }
         if (Prefs.adhkarEveningOn(ctx)) {
             setAlarm(ctx, nextDaily(Prefs.adhkarEveningHour(ctx), Prefs.adhkarEveningMin(ctx)),
-                    pending(ctx, 1004, TYPE_ADHKAR_EVENING, "أذكار المساء",
-                            "حان وقت أذكار المساء - افتح قسم الأذكار والأدعية للقراءة والاستماع", "evening"));
+                    pending(ctx, 1004, TYPE_ADHKAR_EVENING, Lang.s("أذكار المساء"),
+                            Lang.s("حان وقت أذكار المساء - افتح قسم الأذكار والأدعية للقراءة والاستماع"), "evening"));
         }
         // Ramadan countdown popup: frequency from Settings
         // (0 auto smart, 1 daily at set time, 2 every interval, 3 off).
@@ -133,7 +134,7 @@ public final class Scheduler {
             long ramadanWhen = Ramadan.nextPopupMillis(ctx);
             if (ramadanWhen > 0) {
                 setAlarm(ctx, ramadanWhen, pending(ctx, 1006, TYPE_RAMADAN,
-                        "العد التنازلي لرمضان", Ramadan.popupBody(ctx), "ramadan"));
+                        Lang.s("العد التنازلي لرمضان"), Ramadan.popupBody(ctx), "ramadan"));
             }
         }
         // Prayer reminders: today + tomorrow
@@ -154,25 +155,25 @@ public final class Scheduler {
                     if (pre > System.currentTimeMillis()) {
                         String[] pd = prayerDuaForToday();
                         setAlarm(ctx, pre, pending(ctx, preCode, TYPE_PRAYER_PRE,
-                                "اقترب وقت صلاة " + Prayer.NAMES[idx],
-                                "صلاة " + Prayer.NAMES[idx] + " بعد 10 دقائق - " + timeStr + " - " + city.label()
+                                Lang.s("اقترب وقت صلاة ") + Lang.s(Prayer.NAMES[idx]),
+                                Lang.s("صلاة ") + Lang.s(Prayer.NAMES[idx]) + Lang.s(" بعد 10 دقائق - ") + timeStr + " - " + city.label()
                                         + "\n" + pd[0], "prayer"));
                     }
                 }
                 if (when.getTimeInMillis() > System.currentTimeMillis()) {
                     String[] pd = prayerDuaForToday();
                     setAlarm(ctx, when.getTimeInMillis(), pending(ctx, atCode, TYPE_PRAYER,
-                            "حان وقت صلاة " + Prayer.NAMES[idx],
-                            "صلاة " + Prayer.NAMES[idx] + " - " + timeStr + " - " + city.label()
+                            Lang.s("حان وقت صلاة ") + Lang.s(Prayer.NAMES[idx]),
+                            Lang.s("صلاة ") + Lang.s(Prayer.NAMES[idx]) + " - " + timeStr + " - " + city.label()
                                     + "\n" + pd[0], "after_prayer"));
                 }
             }
         }
         // Fixed Makkah + Madinah prayer reminders (v1.8), each toggleable.
         scheduleFixedCity(ctx, Data.makkah(), Prefs.makkahOn(ctx), 2200, TYPE_MAKKAH, "live_makkah",
-                "مكة المكرمة");
+                Lang.s("مكة المكرمة"));
         scheduleFixedCity(ctx, Data.madinah(), Prefs.madinahOn(ctx), 2300, TYPE_MADINAH, "live_madinah",
-                "المدينة المنورة");
+                Lang.s("المدينة المنورة"));
     }
 
     private static void scheduleFixedCity(Context ctx, Data.City fixed, boolean on,
@@ -190,8 +191,8 @@ public final class Scheduler {
                 String timeStr = Prayer.format(Prayer.times(ctx, fixed, date)[idx]);
                 String[] pd = prayerDuaForToday();
                 setAlarm(ctx, when.getTimeInMillis(), pending(ctx, code, type,
-                        "حان وقت صلاة " + Prayer.NAMES[idx] + " في " + cityName,
-                        "صلاة " + Prayer.NAMES[idx] + " - " + timeStr + " بتوقيت " + cityName
+                        Lang.s("حان وقت صلاة ") + Lang.s(Prayer.NAMES[idx]) + Lang.s(" في ") + cityName,
+                        Lang.s("صلاة ") + Lang.s(Prayer.NAMES[idx]) + " - " + timeStr + Lang.s(" بتوقيت ") + cityName
                                 + "\n" + pd[0], action));
             }
         }
@@ -232,7 +233,7 @@ public final class Scheduler {
         String action = Prefs.hisnPopupOn(ctx) ? "hisn"
                 : (slot % 3 == 0 ? "morning" : (slot % 3 == 1 ? "evening" : "quranic"));
         setAlarm(ctx, next, pending(ctx, 1005, TYPE_DUA_INTERVAL,
-                "دعاء وذكر", d[0] + "\n" + d[1], action));
+                Lang.s("دعاء وذكر"), d[0] + "\n" + Lang.s(d[1]), action));
     }
 
     /** Restart the Ramadan interval cadence from now (mode/interval change). */
@@ -259,7 +260,7 @@ public final class Scheduler {
         Prefs.setRamadanIntervalNext(ctx, next);
         long slot = next / intervalMs;
         setAlarm(ctx, next, pending(ctx, 1006, TYPE_RAMADAN,
-                "العد التنازلي لرمضان", Ramadan.popupBody(ctx, slot), "ramadan"));
+                Lang.s("العد التنازلي لرمضان"), Ramadan.popupBody(ctx, slot), "ramadan"));
     }
 
     public static void snooze(Context ctx, String title, String body, int minutes) {

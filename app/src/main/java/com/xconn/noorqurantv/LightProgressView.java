@@ -30,7 +30,7 @@ public class LightProgressView extends View {
         super(c);
         setFocusable(true);
         setFocusableInTouchMode(true);
-        setContentDescription("تقدّم التلاوة - خط من النور يتجه إلى المصحف");
+        setContentDescription(Lang.s("تقدّم التلاوة - خط من النور يتجه إلى المصحف"));
     }
     public void setListener(Listener l) { listener = l; }
     public void setFraction(float f) {

@@ -57,7 +57,23 @@ public final class Updater {
         public boolean mandatory = false;
         public String releaseDate = "";
         public String notesAr = "";
+        public String notesEn = "";
+        public String notesFr = "";
         public final List<String> changelogAr = new ArrayList<>();
+        public final List<String> changelogEn = new ArrayList<>();
+        public final List<String> changelogFr = new ArrayList<>();
+        public String notes() {
+            String l = Lang.current();
+            if (Lang.EN.equals(l) && !notesEn.isEmpty()) return notesEn;
+            if (Lang.FR.equals(l) && !notesFr.isEmpty()) return notesFr;
+            return notesAr;
+        }
+        public List<String> changelog() {
+            String l = Lang.current();
+            if (Lang.EN.equals(l) && !changelogEn.isEmpty()) return changelogEn;
+            if (Lang.FR.equals(l) && !changelogFr.isEmpty()) return changelogFr;
+            return changelogAr;
+        }
     }
 
     public interface ProgressListener { void onProgress(int percent, long done, long total); }
@@ -106,8 +122,17 @@ public final class Updater {
     }
     public static String lastCheckLabel(Context c) {
         long t = lastCheck(c);
-        if (t <= 0) return "لم يتم التحقق بعد";
+        if (t <= 0) return Lang.s("لم يتم التحقق بعد");
         return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(new Date(t));
+    }
+
+    private static void fillChangelog(JSONObject o, String key, List<String> out) {
+        JSONArray arr = o.optJSONArray(key);
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            String s = arr.optString(i, "").trim();
+            if (!s.isEmpty()) out.add(s);
+        }
     }
 
     // ---------- fetch metadata ----------
@@ -138,15 +163,13 @@ public final class Updater {
         info.mandatory = o.optBoolean("mandatory", false);
         info.releaseDate = o.optString("releaseDate", "");
         info.notesAr = o.optString("notesAr", "");
-        JSONArray arr = o.optJSONArray("changelogAr");
-        if (arr != null) {
-            for (int i = 0; i < arr.length(); i++) {
-                String s = arr.optString(i, "").trim();
-                if (!s.isEmpty()) info.changelogAr.add(s);
-            }
-        }
+        info.notesEn = o.optString("notesEn", "");
+        info.notesFr = o.optString("notesFr", "");
+        fillChangelog(o, "changelogAr", info.changelogAr);
+        fillChangelog(o, "changelogEn", info.changelogEn);
+        fillChangelog(o, "changelogFr", info.changelogFr);
         if (info.versionCode <= 0 || info.apkUrl.isEmpty())
-            throw new Exception("بيانات تحديث غير مكتملة");
+            throw new Exception(Lang.s("بيانات تحديث غير مكتملة"));
         return info;
     }
 
@@ -204,21 +227,21 @@ public final class Updater {
             try { in.close(); } catch (Exception ignored) {}
             conn.disconnect();
         }
-        if (done < 50 * 1024) { tmp.delete(); throw new Exception("الملف المنزّل صغير جدًا"); }
+        if (done < 50 * 1024) { tmp.delete(); throw new Exception(Lang.s("الملف المنزّل صغير جدًا")); }
         // Sanity: APK is a ZIP archive.
         FileInputStream head = new FileInputStream(tmp);
         int b0 = head.read(), b1 = head.read();
         head.close();
-        if (b0 != 'P' || b1 != 'K') { tmp.delete(); throw new Exception("الملف المنزّل ليس حزمة APK صحيحة"); }
+        if (b0 != 'P' || b1 != 'K') { tmp.delete(); throw new Exception(Lang.s("الملف المنزّل ليس حزمة APK صحيحة")); }
         if (info.sha256 != null && info.sha256.length() == 64) {
             String actual = toHex(digest.digest());
             if (!actual.equals(info.sha256)) {
                 tmp.delete();
-                throw new Exception("فشل التحقق من سلامة ملف التحديث (SHA-256)");
+                throw new Exception(Lang.s("فشل التحقق من سلامة ملف التحديث (SHA-256)"));
             }
         }
         if (out.exists()) out.delete();
-        if (!tmp.renameTo(out)) throw new Exception("تعذّر حفظ ملف التحديث");
+        if (!tmp.renameTo(out)) throw new Exception(Lang.s("تعذّر حفظ ملف التحديث"));
         if (listener != null) listener.onProgress(100, done, total > 0 ? total : done);
         return out;
     }

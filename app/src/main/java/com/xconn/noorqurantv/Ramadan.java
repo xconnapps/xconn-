@@ -97,17 +97,17 @@ public final class Ramadan {
 
     public static String dateLabel(Info inf) {
         Calendar c = inf.start;
-        return WEEKDAYS[c.get(Calendar.DAY_OF_WEEK) - 1] + " " + c.get(Calendar.DAY_OF_MONTH)
-                + " " + MONTHS[c.get(Calendar.MONTH)] + " " + c.get(Calendar.YEAR)
-                + " م - 1 رمضان " + inf.hijriYear + " هـ (متوقع)";
+        return Lang.s(WEEKDAYS[c.get(Calendar.DAY_OF_WEEK) - 1]) + " " + c.get(Calendar.DAY_OF_MONTH)
+                + " " + Lang.s(MONTHS[c.get(Calendar.MONTH)]) + " " + c.get(Calendar.YEAR)
+                + Lang.s(" م - 1 رمضان ") + inf.hijriYear + Lang.s(" هـ (متوقع)");
     }
 
     public static String countdownText(Info inf) {
-        if (inf.inRamadan) return "نحن في شهر رمضان المبارك - تقبّل الله منا ومنكم";
+        if (inf.inRamadan) return Lang.s("نحن في شهر رمضان المبارك - تقبّل الله منا ومنكم");
         long ms = Math.max(0, inf.millisToStart());
         long d = ms / 86400000L, h = (ms % 86400000L) / 3600000L,
              m = (ms % 3600000L) / 60000L, s = (ms % 60000L) / 1000L;
-        return d + " يوم و" + h + " ساعة و" + m + " دقيقة و" + s + " ثانية";
+        return d + Lang.s(" يوم و") + h + Lang.s(" ساعة و") + m + Lang.s(" دقيقة و") + s + Lang.s(" ثانية");
     }
 
     /** Progress through the Hijri year toward Ramadan, 0..100. */
@@ -159,10 +159,10 @@ public final class Ramadan {
         Info inf = info(ctx);
         String[] dua = DUAS[(int) Math.abs(slot % DUAS.length)];
         String head;
-        if (inf.inRamadan) head = "رمضان مبارك - أكثروا من الصدقة وقراءة القرآن وقيام الليل";
-        else if (inf.daysToStart() <= 7) head = "اقترب رمضان جدًا: بقي " + inf.daysToStart()
-                + " أيام - استعدّوا بالتوبة والصدقة وصلة الأرحام";
-        else head = "العد التنازلي لرمضان: بقي " + inf.daysToStart() + " يومًا - " + dateLabel(inf);
-        return head + "\n" + dua[0];
+        if (inf.inRamadan) head = Lang.s("رمضان مبارك - أكثروا من الصدقة وقراءة القرآن وقيام الليل");
+        else if (inf.daysToStart() <= 7) head = Lang.s("اقترب رمضان جدًا: بقي ") + inf.daysToStart()
+                + Lang.s(" أيام - استعدّوا بالتوبة والصدقة وصلة الأرحام");
+        else head = Lang.s("العد التنازلي لرمضان: بقي ") + inf.daysToStart() + Lang.s(" يومًا - ") + dateLabel(inf);
+        return head + "\n" + Lang.s(dua[0]);
     }
 }

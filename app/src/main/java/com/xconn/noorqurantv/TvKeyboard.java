@@ -82,7 +82,7 @@ public final class TvKeyboard {
                 // Control row
                 LinearLayout ctrl = Ui.row(act);
                 ctrl.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-                Button langBtn = ctrlBtn(act, arabic[0] ? "English" : "عربي", new View.OnClickListener() {
+                Button langBtn = ctrlBtn(act, arabic[0] ? "English" : Lang.s("عربي"), new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         arabic[0] = !arabic[0]; rebuild[0].run(); refocus(panel, "kbLang");
                     }
@@ -98,19 +98,19 @@ public final class TvKeyboard {
                     capsBtn.setTag("kbCaps");
                     ctrl.addView(capsBtn, Ui.weightLp(1, Ui.dp(act, 2)));
                 }
-                ctrl.addView(ctrlBtn(act, "مسافة", new View.OnClickListener() {
+                ctrl.addView(ctrlBtn(act, Lang.s("مسافة"), new View.OnClickListener() {
                     @Override public void onClick(View v) { insert(box, " "); }
                 }), Ui.weightLp(3, Ui.dp(act, 2)));
-                ctrl.addView(ctrlBtn(act, "حذف ⌫", new View.OnClickListener() {
+                ctrl.addView(ctrlBtn(act, Lang.s("حذف ⌫"), new View.OnClickListener() {
                     @Override public void onClick(View v) { backspace(box); }
                 }), Ui.weightLp(2, Ui.dp(act, 2)));
-                ctrl.addView(ctrlBtn(act, "مسح", new View.OnClickListener() {
+                ctrl.addView(ctrlBtn(act, Lang.s("مسح"), new View.OnClickListener() {
                     @Override public void onClick(View v) { box.setText(""); }
                 }), Ui.weightLp(1, Ui.dp(act, 2)));
-                ctrl.addView(ctrlBtn(act, "بحث ✓", new View.OnClickListener() {
+                ctrl.addView(ctrlBtn(act, Lang.s("بحث ✓"), new View.OnClickListener() {
                     @Override public void onClick(View v) { if (confirm != null) confirm.run(); }
                 }), Ui.weightLp(2, Ui.dp(act, 2)));
-                ctrl.addView(ctrlBtn(act, "كيبورد النظام", new View.OnClickListener() {
+                ctrl.addView(ctrlBtn(act, Lang.s("كيبورد النظام"), new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         box.setShowSoftInputOnFocus(true);
                         box.requestFocus();
@@ -119,7 +119,7 @@ public final class TvKeyboard {
                         if (imm != null) imm.showSoftInput(box, InputMethodManager.SHOW_IMPLICIT);
                     }
                 }), Ui.weightLp(2, Ui.dp(act, 2)));
-                ctrl.addView(ctrlBtn(act, "إغلاق", new View.OnClickListener() {
+                ctrl.addView(ctrlBtn(act, Lang.s("إغلاق"), new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         panel.setVisibility(View.GONE);
                         if (returnFocus != null) returnFocus.requestFocus();

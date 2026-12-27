@@ -18,6 +18,9 @@ public class PopupActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setRequestedOrientation(DeviceMode.isPhone(this)
+                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         title = getIntent().getStringExtra("title");
         body = getIntent().getStringExtra("body");
         type = getIntent().getStringExtra("type");
@@ -25,12 +28,13 @@ public class PopupActivity extends Activity {
         openItem = getIntent().getIntExtra("open_item", 0);
         audioUrl = getIntent().getStringExtra("audio_url");
         ttsText = getIntent().getStringExtra("tts_text");
-        if (title == null) title = "xconn نور القرآن";
+        if (title == null) title = Lang.s("xconn نور القرآن");
         if (body == null) body = "";
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0x00000000);
-        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        Lang.code(this);
+        root.setLayoutDirection(Lang.rtl(this) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
 
         String openLabel = PopupStrip.openLabelFor(this, action);
         FrameLayout strip = PopupStrip.build(this, title, body, openLabel, new PopupStrip.Actions() {

@@ -26,7 +26,7 @@ public final class Api {
         public String subLabel() {
             String s = riwayah;
             if (style != null && !style.isEmpty()) s += " - " + styleArabic(style);
-            s += complete ? " - مصحف كامل" : " - " + surahs.size() + " سورة";
+            s += complete ? Lang.s(" - مصحف كامل") : " - " + surahs.size() + Lang.s(" سورة");
             return s;
         }
         public String audioUrl(int surah) {
@@ -55,9 +55,9 @@ public final class Api {
     }
 
     public static String styleArabic(String style) {
-        if ("murattal".equals(style)) return "مرتل";
-        if ("mujawwad".equals(style)) return "مجود";
-        if ("muallim".equals(style)) return "معلم";
+        if ("murattal".equals(style)) return Lang.s("مرتل");
+        if ("mujawwad".equals(style)) return Lang.s("مجود");
+        if ("muallim".equals(style)) return Lang.s("معلم");
         return style;
     }
 
@@ -121,8 +121,9 @@ public final class Api {
 
     /** MP3Quran API v4 recitations catalogue (cached 24h). */
     public static List<Recitation> recitations(Context ctx) throws Exception {
-        String body = cachedGet(ctx, "recitations.json",
-                Guard.mp3Base() + "/recitations?locale=ar&all=true", 24L * 3600 * 1000);
+        String loc = Lang.code(ctx);
+        String body = cachedGet(ctx, "recitations_" + loc + ".json",
+                Guard.mp3Base() + "/recitations?locale=" + loc + "&all=true", 24L * 3600 * 1000);
         JSONObject root = new JSONObject(body);
         JSONArray data = root.getJSONArray("data");
         List<Recitation> out = new ArrayList<>();
@@ -350,7 +351,7 @@ public final class Api {
             it.text = o.optString("ARABIC_TEXT").trim();
             it.repeat = Math.max(1, o.optInt("REPEAT", 1));
             if (it.number == 83) it.repeat = 7; // known data bug: text says seven times
-            it.reference = "حصن المسلم - " + title;
+            it.reference = Lang.s("حصن المسلم") + " - " + Lang.hisnTitle(chapterId, title);
             it.audioUrl = o.optString("AUDIO").trim().replace("http://", "https://");
             if (!it.text.isEmpty()) out.add(it);
         }
@@ -435,7 +436,7 @@ public final class Api {
                 it.text = o.optString("ARABIC_TEXT").trim();
                 it.repeat = Math.max(1, o.optInt("REPEAT", 1));
                 if (it.number == 83) it.repeat = 7; // known data bug: text says seven times
-                it.reference = "حصن المسلم";
+                it.reference = Lang.s("حصن المسلم");
                 it.audioUrl = o.optString("AUDIO").trim().replace("http://", "https://");
                 if (!it.text.isEmpty()) out.add(it);
             }
@@ -452,9 +453,9 @@ public final class Api {
     /** Detect city from internet IP geolocation (multiple HTTPS fallbacks). */
     public static IpCity ipCity() throws Exception {
         String[][] endpoints = {
-            {Guard.ipGeo1(), "خدمة تحديد موقع 1"},
-            {Guard.ipGeo2(), "خدمة تحديد موقع 2"},
-            {Guard.ipGeo3(), "خدمة تحديد موقع 3"}
+            {Guard.ipGeo1(), Lang.s("خدمة تحديد موقع 1")},
+            {Guard.ipGeo2(), Lang.s("خدمة تحديد موقع 2")},
+            {Guard.ipGeo3(), Lang.s("خدمة تحديد موقع 3")}
         };
         Exception last = null;
         for (String[] ep : endpoints) {
@@ -540,7 +541,7 @@ public final class Api {
             conn.disconnect();
             return "HTTP " + code + (type != null ? " - " + type : "");
         } catch (Exception e) {
-            return "خطأ: " + e.getMessage();
+            return Lang.s("خطأ: ") + e.getMessage();
         }
     }
 

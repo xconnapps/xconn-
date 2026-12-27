@@ -19,12 +19,23 @@ public final class Prefs {
         return Data.suggestedCityForTimezone(TimeZone.getDefault().getID());
     }
     public static void setCity(Context c, Data.City city) {
-        sp(c).edit().putString("city", city.serialize()).putBoolean("city_confirmed", true).apply();
+        sp(c).edit().putString("city", city.serialize()).putBoolean("city_confirmed", true)
+                .putLong("prayer_settings_ts", System.currentTimeMillis()).apply();
     }
     public static int method(Context c) { return sp(c).getInt("method", 0); } // 0 UmmAlQura
-    public static void setMethod(Context c, int m) { sp(c).edit().putInt("method", m).apply(); }
+    public static void setMethod(Context c, int m) {
+        sp(c).edit().putInt("method", m)
+                .putLong("prayer_settings_ts", System.currentTimeMillis()).apply();
+    }
     public static boolean hanafi(Context c) { return sp(c).getBoolean("hanafi", false); }
-    public static void setHanafi(Context c, boolean v) { sp(c).edit().putBoolean("hanafi", v).apply(); }
+    public static void setHanafi(Context c, boolean v) {
+        sp(c).edit().putBoolean("hanafi", v)
+                .putLong("prayer_settings_ts", System.currentTimeMillis()).apply();
+    }
+    /** When city/method/Asr were last edited here (local sync, v1.10.4). */
+    public static long prayerSettingsTs(Context c) {
+        return sp(c).getLong("prayer_settings_ts", 0);
+    }
     public static int offset(Context c, int prayer) { return sp(c).getInt("offset_" + prayer, 0); }
     public static void setOffset(Context c, int prayer, int v) { sp(c).edit().putInt("offset_" + prayer, v).apply(); }
 
@@ -128,14 +139,101 @@ public final class Prefs {
     public static String citySource(Context c) { return sp(c).getString("city_source", ""); }
     public static void setCitySource(Context c, String s) { sp(c).edit().putString("city_source", s).apply(); }
     // Resume position per recitation+surah (ms), saved while playing.
+    // v1.10.4 local sync: every save/clear stamps resume_ts_...; a clear
+    // keeps the timestamp as a tombstone so sync does not resurrect it.
     public static int resumePosition(Context c, String code, int surah) {
         return sp(c).getInt("resume_" + code + "_" + surah, 0);
     }
     public static void setResumePosition(Context c, String code, int surah, int ms) {
-        sp(c).edit().putInt("resume_" + code + "_" + surah, Math.max(0, ms)).apply();
+        sp(c).edit().putInt("resume_" + code + "_" + surah, Math.max(0, ms))
+                .putLong("resume_ts_" + code + "_" + surah, System.currentTimeMillis())
+                .apply();
     }
     public static void clearResumePosition(Context c, String code, int surah) {
-        sp(c).edit().remove("resume_" + code + "_" + surah).apply();
+        sp(c).edit().remove("resume_" + code + "_" + surah)
+                .putLong("resume_ts_" + code + "_" + surah, System.currentTimeMillis())
+                .apply();
+    }
+
+    // ---------- local phone↔TV link (v1.10.4) ----------
+    public static String linkIp(Context c) { return sp(c).getString("link_ip", ""); }
+    public static String linkToken(Context c) { return sp(c).getString("link_token", ""); }
+    public static void setLink(Context c, String ip, String token) {
+        sp(c).edit().putString("link_ip", ip).putString("link_token", token).apply();
+    }
+    public static void clearLink(Context c) {
+        sp(c).edit().remove("link_token").apply();
+    }
+    /** TV side: keep the link server running while the app is open. */
+    public static boolean linkServerEnabled(Context c) {
+        return sp(c).getBoolean("link_server_enabled", false);
+    }
+    public static void setLinkServerEnabled(Context c, boolean v) {
+        sp(c).edit().putBoolean("link_server_enabled", v).apply();
+    }
+    public static String linkServerToken(Context c) {
+        return sp(c).getString("link_server_token", "");
+    }
+    public static String linkServerPin(Context c) {
+        return sp(c).getString("link_server_pin", "");
+    }
+    public static void setLinkServerCredentials(Context c, String token, String pin) {
+        sp(c).edit().putString("link_server_token", token)
+                .putString("link_server_pin", pin).apply();
+    }
+    public static void clearLinkServerCredentials(Context c) {
+        sp(c).edit().remove("link_server_token").remove("link_server_pin").apply();
+    }
+
+    /** Snapshot of everything local sync exchanges (see SyncData rules). */
+    public static SyncData.Payload syncPayload(Context c) {
+        SyncData.Payload p = new SyncData.Payload();
+        p.favorites.addAll(favorites(c));
+        java.util.Map<String, ?> all = sp(c).getAll();
+        for (String key : all.keySet()) {
+            boolean tsKey = key.startsWith("resume_ts_");
+            if (!tsKey && !key.startsWith("resume_")) continue;
+            String rest = key.substring(tsKey ? "resume_ts_".length() : "resume_".length());
+            int us = rest.lastIndexOf('_');
+            if (us <= 0) continue;
+            String code = rest.substring(0, us);
+            int surah;
+            try { surah = Integer.parseInt(rest.substring(us + 1)); }
+            catch (NumberFormatException e) { continue; }
+            String mapKey = code + "|" + surah;
+            if (p.resume.containsKey(mapKey)) continue;
+            Object msObj = all.get("resume_" + code + "_" + surah);
+            Object tsObj = all.get("resume_ts_" + code + "_" + surah);
+            int ms = msObj instanceof Integer ? (Integer) msObj : -1;
+            long ts = tsObj instanceof Long ? (Long) tsObj : 0;
+            if (ms <= 0 && ts == 0) continue; // nothing meaningful stored
+            p.resume.put(mapKey, new SyncData.Resume(code, surah, ms <= 0 ? -1 : ms, ts));
+        }
+        String citySer = sp(c).getString("city", "");
+        p.city = citySer == null ? "" : citySer;
+        p.method = method(c);
+        p.hanafi = hanafi(c);
+        p.settingsTs = prayerSettingsTs(c);
+        return p;
+    }
+
+    /** Apply a merged sync payload locally (favorites/resume/settings). */
+    public static void applySyncPayload(Context c, SyncData.Payload p) {
+        SharedPreferences.Editor e = sp(c).edit();
+        e.putStringSet("favorites", new LinkedHashSet<>(p.favorites));
+        for (SyncData.Resume r : p.resume.values()) {
+            if (r.ms < 0) e.remove("resume_" + r.code + "_" + r.surah);
+            else e.putInt("resume_" + r.code + "_" + r.surah, r.ms);
+            if (r.ts > 0) e.putLong("resume_ts_" + r.code + "_" + r.surah, r.ts);
+        }
+        Data.City city = Data.City.parse(p.city);
+        if (city != null) {
+            e.putString("city", city.serialize()).putBoolean("city_confirmed", true);
+        }
+        e.putInt("method", p.method);
+        e.putBoolean("hanafi", p.hanafi);
+        e.putLong("prayer_settings_ts", p.settingsTs);
+        e.apply();
     }
 
     public static Set<String> favorites(Context c) {

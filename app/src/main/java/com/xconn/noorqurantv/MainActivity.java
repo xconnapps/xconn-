@@ -18,7 +18,9 @@ import android.Manifest;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.graphics.Typeface;
 import android.text.Editable;
 import android.text.Spannable;
@@ -35,8 +37,10 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.HorizontalScrollView;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -112,16 +116,34 @@ public class MainActivity extends Activity {
     private VideoView liveVideo;
     private WebView liveWeb;
     private int resumeSaveTick = 0;
+    // phone download QR + remote control (v1.10.4)
+    private RemoteServer remoteServer;
+    private TextView remoteStatusView;
+    private String pendingRemoteSearch = null;
+    // local phone↔TV link (v1.10.4): phone-side link screen state
+    private TextView linkStatusView, linkNowView, linkAyahView, linkSyncView;
+    private Button linkPlayBtn;
+    private final AtomicBoolean linkPollBusy = new AtomicBoolean(false);
+    private boolean linkPolling = false;
+    // v1.10.4 device mode: false = TV/receiver (layout untouched),
+    // true = phone (portrait touch layout, same identity).
+    private boolean phoneMode = false;
+    private int gridGen = 0; // phone chunked-list generation
     private java.util.List<String> transList;
     private int transSurah = 0;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Lang.code(this);
         final long startNs = System.nanoTime();
         // v1.10.2: open to everyone on any device — no device lock,
         // no block screen. GateMonitor only clears legacy matching
         // diagnostics and records startup timing.
         GateMonitor.run(this, 0);
+        phoneMode = DeviceMode.isPhone(this);
+        setRequestedOrientation(phoneMode
+                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         ui.post(new Runnable() {
             @Override public void run() {
                 GateMonitor.recordStartup(MainActivity.this,
@@ -152,6 +174,9 @@ public class MainActivity extends Activity {
             show("adhkarCategory", false);
         } else if (!Prefs.cityConfirmed(this)) show("setup", false); else show("home", false);
         startClockTicker();
+        // TV side of the local link: if Ali enabled it, the link server
+        // runs while the app is open so the paired phone can connect.
+        if (!phoneMode && Prefs.linkServerEnabled(this)) startRemoteServer();
         // Automatic online update check on launch (throttled in Updater).
         ui.postDelayed(new Runnable() {
             @Override public void run() {
@@ -179,6 +204,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         if (speechRecognizer != null) { try { speechRecognizer.destroy(); } catch (Exception ignored) {} speechRecognizer = null; }
+        if (remoteServer != null) remoteServer.stop();
         ui.removeCallbacksAndMessages(null); Player.setListener(null); io.shutdownNow(); super.onDestroy();
     }
 
@@ -188,26 +214,50 @@ public class MainActivity extends Activity {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 startVoiceSearch();
             } else {
-                toast("لم يتم منح إذن الميكروفون؛ يمكنك استخدام الكيبورد للبحث");
+                toast(Lang.s("لم يتم منح إذن الميكروفون؛ يمكنك استخدام الكيبورد للبحث"));
             }
         }
     }
 
-    /** Voice + in-app keyboard buttons under a search field (v1.10). */
+    /** Voice + in-app keyboard buttons under a search field (v1.10).
+     *  Phone: system keyboard (searchBox) + voice only, no TV keyboard. */
     private void addSearchTools(final EditText box, final Runnable confirm) {
+        if (phoneMode) {
+            box.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+            box.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+                @Override public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                    confirm.run();
+                    return true;
+                }
+            });
+            Button voiceOnly = Ui.button(this, Lang.s("🎤 بحث صوتي"), 13);
+            voiceOnly.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    voiceTarget = box; voiceConfirm = confirm;
+                    if (Build.VERSION.SDK_INT >= 23
+                            && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        try { requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO); }
+                        catch (Exception e) { toast(Lang.s("تعذّر طلب إذن الميكروفون؛ استخدم الكيبورد للبحث")); }
+                    } else startVoiceSearch();
+                }
+            });
+            content.addView(voiceOnly, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 6)));
+            return;
+        }
         LinearLayout tools = Ui.row(this);
-        Button voice = Ui.button(this, "🎤 بحث صوتي", 13);
+        Button voice = Ui.button(this, Lang.s("🎤 بحث صوتي"), 13);
         voice.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 voiceTarget = box; voiceConfirm = confirm;
                 if (Build.VERSION.SDK_INT >= 23
                         && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     try { requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO); }
-                    catch (Exception e) { toast("تعذّر طلب إذن الميكروفون؛ استخدم الكيبورد للبحث"); }
+                    catch (Exception e) { toast(Lang.s("تعذّر طلب إذن الميكروفون؛ استخدم الكيبورد للبحث")); }
                 } else startVoiceSearch();
             }
         });
-        final Button kb = Ui.button(this, "⌨ كيبورد عربي / English", 13);
+        final Button kb = Ui.button(this, Lang.s("⌨ كيبورد عربي / English"), 13);
         final LinearLayout keyboard = TvKeyboard.create(this, box, confirm, kb);
         keyboard.setVisibility(View.GONE);
         final Runnable openKeyboard = new Runnable() {
@@ -258,14 +308,14 @@ public class MainActivity extends Activity {
         boolean available = false;
         try { available = SpeechRecognizer.isRecognitionAvailable(this); } catch (Exception ignored) {}
         if (!available) {
-            toast("خدمة التعرف على الصوت غير متوفرة على هذا الرسيفر؛ استخدم الكيبورد للبحث");
+            toast(Lang.s("خدمة التعرف على الصوت غير متوفرة على هذا الرسيفر؛ استخدم الكيبورد للبحث"));
             return;
         }
         try {
             if (speechRecognizer != null) { speechRecognizer.destroy(); speechRecognizer = null; }
             speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
             speechRecognizer.setRecognitionListener(new RecognitionListener() {
-                @Override public void onReadyForSpeech(Bundle params) { toast("تحدث الآن..."); }
+                @Override public void onReadyForSpeech(Bundle params) { toast(Lang.s("تحدث الآن...")); }
                 @Override public void onBeginningOfSpeech() {}
                 @Override public void onRmsChanged(float rmsdB) {}
                 @Override public void onBufferReceived(byte[] buffer) {}
@@ -273,13 +323,13 @@ public class MainActivity extends Activity {
                 @Override public void onError(int error) {
                     String msg;
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
-                        msg = "لم يتم منح إذن الميكروفون؛ يمكنك استخدام الكيبورد للبحث";
+                        msg = Lang.s("لم يتم منح إذن الميكروفون؛ يمكنك استخدام الكيبورد للبحث");
                     else if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
-                        msg = "لم أسمع كلمة واضحة؛ حاول مرة أخرى أو استخدم الكيبورد";
+                        msg = Lang.s("لم أسمع كلمة واضحة؛ حاول مرة أخرى أو استخدم الكيبورد");
                     else if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
-                        msg = "تعذّر البحث الصوتي؛ تحقق من الإنترنت أو استخدم الكيبورد";
+                        msg = Lang.s("تعذّر البحث الصوتي؛ تحقق من الإنترنت أو استخدم الكيبورد");
                     else
-                        msg = "خدمة التعرف على الصوت غير متاحة الآن؛ استخدم الكيبورد للبحث";
+                        msg = Lang.s("خدمة التعرف على الصوت غير متاحة الآن؛ استخدم الكيبورد للبحث");
                     toast(msg);
                 }
                 @Override public void onResults(Bundle results) {
@@ -289,7 +339,7 @@ public class MainActivity extends Activity {
                         voiceTarget.setText(matches.get(0));
                         voiceTarget.setSelection(voiceTarget.getText().length());
                         if (voiceConfirm != null) voiceConfirm.run();
-                    } else toast("لم أسمع كلمة واضحة؛ حاول مرة أخرى أو استخدم الكيبورد");
+                    } else toast(Lang.s("لم أسمع كلمة واضحة؛ حاول مرة أخرى أو استخدم الكيبورد"));
                 }
                 @Override public void onPartialResults(Bundle partialResults) {}
                 @Override public void onEvent(int eventType, Bundle params) {}
@@ -304,7 +354,7 @@ public class MainActivity extends Activity {
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
             speechRecognizer.startListening(intent);
         } catch (Exception e) {
-            toast("خدمة التعرف على الصوت غير متوفرة على هذا الرسيفر؛ استخدم الكيبورد للبحث");
+            toast(Lang.s("خدمة التعرف على الصوت غير متوفرة على هذا الرسيفر؛ استخدم الكيبورد للبحث"));
         }
     }
 
@@ -316,16 +366,19 @@ public class MainActivity extends Activity {
         frame.addView(ornamentView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         LinearLayout root = Ui.column(this);
-        root.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4));
+        if (phoneMode) root.setPadding(Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 10), Ui.dp(this, 2));
+        else root.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4));
 
         LinearLayout header = Ui.row(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(Ui.logo(this, 104));
-        LinearLayout brand = Ui.column(this);
-        brand.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 14), 0);
-        brand.addView(Ui.text(this, Lang.t(this, "tagline"), 11, Ui.MUTED, false));
-        header.addView(brand, Ui.weightLp(1, 0));
-        headerSub = Ui.text(this, "", 12, Ui.TEXT, true);
+        header.addView(Ui.logo(this, phoneMode ? 60 : 104));
+        if (!phoneMode) {
+            LinearLayout brand = Ui.column(this);
+            brand.setPadding(Ui.dp(this, 6), 0, Ui.dp(this, 14), 0);
+            brand.addView(Ui.text(this, Lang.t(this, "tagline"), 11, Ui.MUTED, false));
+            header.addView(brand, Ui.weightLp(1, 0));
+        }
+        headerSub = Ui.text(this, "", phoneMode ? 11 : 12, Ui.TEXT, true);
         headerSub.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         headerSub.setBackgroundResource(R.drawable.panel_bg);
         headerSub.setPadding(Ui.dp(this, 10), Ui.dp(this, 3), Ui.dp(this, 10), Ui.dp(this, 3));
@@ -333,6 +386,7 @@ public class MainActivity extends Activity {
         root.addView(header);
 
         LinearLayout nav = Ui.row(this);
+        if (phoneMode) nav.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
         String[][] items = {
             {"home", "home"}, {"surahs", "surahs"}, {"reciters", "reciters"},
             {"search", "search"}, {"adhkar", "adhkar"}, {"prayer", "prayer"},
@@ -343,17 +397,38 @@ public class MainActivity extends Activity {
             b.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { show(it[1], true); }
             });
-            nav.addView(b, Ui.weightLp(1, Ui.dp(this, 2)));
+            if (phoneMode) {
+                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 48));
+                nlp.setMargins(Ui.dp(this, 3), Ui.dp(this, 2), Ui.dp(this, 3), Ui.dp(this, 2));
+                nav.addView(b, nlp);
+            } else nav.addView(b, Ui.weightLp(1, Ui.dp(this, 2)));
         }
-        root.addView(nav);
+        if (phoneMode) {
+            HorizontalScrollView navScroll = new HorizontalScrollView(this);
+            navScroll.setHorizontalScrollBarEnabled(false);
+            navScroll.addView(nav);
+            root.addView(navScroll);
+        } else root.addView(nav);
 
         playerBar = Ui.row(this);
         playerBar.setVisibility(View.GONE);
         root.addView(playerBar);
         scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
+        scroll.setFillViewport(!phoneMode); // phone: content wraps, no stretched rectangle
+        if (phoneMode) {
+            scroll.setVerticalScrollBarEnabled(true);
+            scroll.setSmoothScrollingEnabled(true);
+            // Phone smoothness: pause the animated ornament while the
+            // user scrolls so frames go to the list, resume after.
+            scroll.setOnScrollChangeListener(new View.OnScrollChangeListener() {
+                @Override public void onScrollChange(View v, int x, int y, int ox, int oy) {
+                    if (ornamentView != null) ornamentView.pauseForScroll();
+                }
+            });
+        }
         content = Ui.column(this);
-        content.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 6));
+        content.setPadding(0, Ui.dp(this, phoneMode ? 2 : 4), 0, Ui.dp(this, phoneMode ? 10 : 6));
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -370,21 +445,26 @@ public class MainActivity extends Activity {
             Calendar[] when = new Calendar[1];
             int idx = Prayer.nextPrayerIndex(this, city, Calendar.getInstance(), when);
             long diff = when[0].getTimeInMillis() - System.currentTimeMillis();
-            headerSub.setText(city.name + "  •  " + Prayer.NAMES[idx] + " بعد " + countdown(diff));
+            headerSub.setText(Lang.s(city.name) + "  •  " + Lang.s(Prayer.NAMES[idx]) + Lang.s(" بعد ") + countdown(diff));
         } catch (Exception e) { headerSub.setText(""); }
     }
     private String countdown(long ms) {
         if (ms < 0) ms = 0;
         long mins = ms / 60000;
         long h = mins / 60, m = mins % 60;
-        if (h > 0) return h + " ساعة و" + m + " دقيقة";
-        return m + " دقيقة";
+        if (h > 0) return h + Lang.s(" ساعة و") + m + Lang.s(" دقيقة");
+        return m + Lang.s(" دقيقة");
     }
     private void startClockTicker() {
         ui.postDelayed(new Runnable() {
             @Override public void run() {
                 updateHeader();
                 if (++resumeSaveTick % 5 == 0) Player.savePosition(MainActivity.this);
+                if (remoteServer != null && remoteServer.idleExpired()) {
+                    remoteServer.stop();
+                    toast(Lang.s("أُوقف الربط بالهاتف بعد ساعتين دون استخدام"));
+                    if ("phone".equals(currentScreen)) show("phone", false);
+                }
                 if ("player".equals(currentScreen)) refreshPlayerScreen();
                 else if (playerBar != null && playerBar.getVisibility() == View.VISIBLE
                         && miniAyahText != null) miniAyahText.setTickerText(currentAyahPlainText());
@@ -396,6 +476,15 @@ public class MainActivity extends Activity {
     }
 
     private void show(String screen, boolean push) {
+        // Leaving the phone screen before any phone paired stops the
+        // remote server, unless the link is kept enabled; once paired
+        // (or enabled) it stays active until explicit stop / exit /
+        // 2-hour idle so the phone can control and sync with the app.
+        if ("phone".equals(currentScreen) && !"phone".equals(screen)
+                && remoteServer != null && remoteServer.isRunning()
+                && remoteServer.lastClientIp().isEmpty()
+                && !Prefs.linkServerEnabled(this)) remoteServer.stop();
+        if (phoneMode) gridGen++;
         if (push && !screen.equals(currentScreen)) history.add(currentScreen);
         currentScreen = screen;
         content.removeAllViews();
@@ -409,6 +498,8 @@ public class MainActivity extends Activity {
         else if ("prayer".equals(screen)) screenPrayer();
         else if ("sources".equals(screen)) screenSources();
         else if ("settings".equals(screen)) screenSettings();
+        else if ("phone".equals(screen)) screenPhone();
+        else if ("link".equals(screen)) screenLink();
         else if ("city".equals(screen)) screenCity("");
         else if ("reading".equals(screen)) screenReading(selectedSurah);
         else if ("reciterSurahs".equals(screen)) screenReciterSurahs(selectedRecitation);
@@ -421,7 +512,7 @@ public class MainActivity extends Activity {
         else if ("live".equals(screen)) screenLive();
         refreshPlayerBar();
         updateHeader();
-        content.post(new Runnable() {
+        if (!phoneMode) content.post(new Runnable() {
             @Override public void run() {
                 View f = findFirstFocusable(content);
                 if (f != null) f.requestFocus();
@@ -469,25 +560,27 @@ public class MainActivity extends Activity {
 
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundResource(R.drawable.hero_bg);
-        frame.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        frame.setLayoutDirection(Lang.rtl(this) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         frame.addView(new OrnamentView(this), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         LinearLayout col = Ui.column(this);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.setPadding(Ui.dp(this, 34), Ui.dp(this, 22), Ui.dp(this, 34), Ui.dp(this, 22));
+        if (phoneMode) col.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 14));
+        else col.setPadding(Ui.dp(this, 34), Ui.dp(this, 22), Ui.dp(this, 34), Ui.dp(this, 22));
+        int exitLogoW = phoneMode ? 110 : 170;
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(
-                Ui.dp(this, 170), Ui.dp(this, 170 * 7 / 15));
+                Ui.dp(this, exitLogoW), Ui.dp(this, exitLogoW * 7 / 15));
         logoLp.gravity = Gravity.CENTER_HORIZONTAL;
-        col.addView(Ui.logo(this, 170), logoLp);
+        col.addView(Ui.logo(this, exitLogoW), logoLp);
 
-        TextView title = Ui.text(this, "هل تريد إغلاق التطبيق؟", 22, Ui.GOLD, true);
+        TextView title = Ui.text(this, Lang.s("هل تريد إغلاق التطبيق؟"), phoneMode ? 18 : 22, Ui.GOLD, true);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 6));
         col.addView(title);
 
         TextView note = Ui.text(this,
-                "ستتوقف جميع الأصوات الحالية، وستستمر النوافذ المنبثقة في الظهور في مواعيدها مع صوتها إن كان مفعّلًا.",
+                Lang.s("ستتوقف جميع الأصوات الحالية، وستستمر النوافذ المنبثقة في الظهور في مواعيدها مع صوتها إن كان مفعّلًا."),
                 15, Ui.TEXT, false);
         note.setGravity(Gravity.CENTER);
         note.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), Ui.dp(this, 16));
@@ -495,8 +588,8 @@ public class MainActivity extends Activity {
 
         LinearLayout buttons = Ui.row(this);
         buttons.setGravity(Gravity.CENTER);
-        final Button cancel = Ui.button(this, "إلغاء", 17);
-        final Button ok = Ui.button(this, "موافق", 17);
+        final Button cancel = Ui.button(this, Lang.s("إلغاء"), 17);
+        final Button ok = Ui.button(this, Lang.s("موافق"), 17);
         cancel.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (exitDialog != null) exitDialog.dismiss();
@@ -506,8 +599,8 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { confirmExit(); }
         });
         // RTL row: «إلغاء» on the right and focused first, «موافق» beside it.
-        buttons.addView(cancel, new LinearLayout.LayoutParams(Ui.dp(this, 190), Ui.dp(this, 54)));
-        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(Ui.dp(this, 190), Ui.dp(this, 54));
+        buttons.addView(cancel, new LinearLayout.LayoutParams(Ui.dp(this, phoneMode ? 118 : 190), Ui.dp(this, phoneMode ? 50 : 54)));
+        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(Ui.dp(this, phoneMode ? 118 : 190), Ui.dp(this, phoneMode ? 50 : 54));
         okLp.setMargins(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
         buttons.addView(ok, okLp);
         col.addView(buttons);
@@ -568,6 +661,7 @@ public class MainActivity extends Activity {
         if (exiting) return;
         exiting = true;
         adhkarPlayingIndex = -1;
+        if (remoteServer != null) remoteServer.stop();
         Player.stopAll();   // recitation + adhkar/Hisn audio + radio, focus released
         PopupAudio.stop();  // current popup audio/TTS only; future popups unaffected
         if (exitDialog != null) {
@@ -597,31 +691,71 @@ public class MainActivity extends Activity {
 
     // ---------- helpers ----------
     private TextView heading(String s) {
-        TextView t = Ui.text(this, s, 15, Ui.GOLD, true);
-        t.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 4));
+        TextView t = Ui.text(this, s, phoneMode ? 16 : 15, Ui.GOLD, true);
+        t.setPadding(0, Ui.dp(this, phoneMode ? 8 : 6), 0, Ui.dp(this, 4));
         return t;
     }
-    private TextView body(String s) { return Ui.text(this, s, 13, Ui.TEXT, false); }
-    private TextView muted(String s) { return Ui.text(this, s, 11.5f, Ui.MUTED, false); }
+    private TextView body(String s) { return Ui.text(this, s, phoneMode ? 14 : 13, Ui.TEXT, false); }
+    private TextView muted(String s) { return Ui.text(this, s, phoneMode ? 12.5f : 11.5f, Ui.MUTED, false); }
 
+    /**
+     * Layout params for a child of a row that becomes vertical on the
+     * phone. Ui.weightLp is for horizontal rows: in a vertical
+     * LinearLayout the weight distributes HEIGHT, so with the
+     * ScrollView's fillViewport the child stretched into a very long
+     * rectangle filling the phone screen (Ali's report on opening).
+     * Phone: full width, wrap height, no weight. TV: unchanged.
+     */
+    private LinearLayout.LayoutParams stackLp(int margin) {
+        if (!phoneMode) return Ui.weightLp(1, margin);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        p.setMargins(margin, margin, margin, margin);
+        return p;
+    }
     private Button cardButton(String title, String sub, View.OnClickListener click) {
-        Button b = Ui.button(this, sub == null || sub.isEmpty() ? title : title + "\n" + sub, 12.5f);
+        Button b = Ui.button(this, sub == null || sub.isEmpty() ? title : title + "\n" + sub, phoneMode ? 13 : 12.5f);
         b.setGravity(Gravity.CENTER);
         b.setOnClickListener(click);
         return b;
     }
     private GridLayout grid(int cols) {
         GridLayout g = new GridLayout(this);
-        g.setColumnCount(cols);
-        g.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        g.setColumnCount(DeviceMode.columns(this, cols));
+        g.setLayoutDirection(Lang.rtl(this) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         return g;
     }
     private void addToGrid(GridLayout g, View v, int heightDp) {
         GridLayout.LayoutParams p = new GridLayout.LayoutParams();
-        p.width = 0; p.height = Ui.dp(this, heightDp);
+        p.width = 0; p.height = Ui.dp(this, phoneMode ? Math.max(heightDp + 2, 52) : heightDp);
         p.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
-        p.setMargins(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
+        int gm = Ui.dp(this, phoneMode ? 2 : 3);
+        p.setMargins(gm, gm, gm, gm);
         g.addView(v, p);
+    }
+
+    /** Long grids: TV adds all at once (unchanged). Phone adds in
+     *  batches so the screen opens instantly and scroll stays smooth;
+     *  leaving the screen cancels pending batches. */
+    private void addGridItems(final GridLayout g, final java.util.List<View> items,
+                              final int heightDp) {
+        if (!phoneMode || items.size() <= 36) {
+            for (View v : items) addToGrid(g, v, heightDp);
+            return;
+        }
+        final int gen = gridGen;
+        final int[] next = {0};
+        final Runnable batch = new Runnable() {
+            @Override public void run() {
+                if (gen != gridGen) return;
+                int end = Math.min(items.size(), next[0] + 36);
+                for (int i = next[0]; i < end; i++) addToGrid(g, items.get(i), heightDp);
+                next[0] = end;
+                if (end < items.size()) g.postDelayed(this, 24);
+            }
+        };
+        batch.run();
     }
 
     private void loadRecitations(final Runnable onReady) {
@@ -648,7 +782,7 @@ public class MainActivity extends Activity {
                     ui.post(new Runnable() {
                         @Override public void run() {
                             recitationsLoading = false;
-                            recitationsError = "تعذّر تحميل قائمة القرّاء. تحقق من الإنترنت ثم أعد المحاولة.";
+                            recitationsError = Lang.s("تعذّر تحميل قائمة القرّاء. تحقق من الإنترنت ثم أعد المحاولة.");
                             if (onReady != null) onReady.run();
                         }
                     });
@@ -667,21 +801,22 @@ public class MainActivity extends Activity {
         final Data.City suggested = Prefs.city(this);
         LinearLayout setupHero = Ui.panel(this, true);
         LinearLayout setupRow = Ui.row(this);
-        setupRow.setGravity(Gravity.CENTER_VERTICAL);
-        setupRow.addView(Ui.logo(this, 188));
+        if (phoneMode) setupRow.setOrientation(LinearLayout.VERTICAL);
+        setupRow.setGravity(phoneMode ? Gravity.CENTER_HORIZONTAL : Gravity.CENTER_VERTICAL);
+        setupRow.addView(Ui.logo(this, phoneMode ? 108 : 188));
         LinearLayout setupText = Ui.column(this);
         setupText.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 18), 0);
-        setupText.addView(Ui.text(this, "أهلًا بك في xconn نور القرآن", 21, Ui.GOLD, true));
-        setupText.addView(Ui.text(this, "رفيقك للقراءة والاستماع ومواقيت الصلاة على شاشة التلفاز", 14, Ui.MUTED, false));
-        setupRow.addView(setupText, Ui.weightLp(1, 0));
+        setupText.addView(Ui.text(this, Lang.s("أهلًا بك في xconn نور القرآن"), phoneMode ? 17 : 21, Ui.GOLD, true));
+        setupText.addView(Ui.text(this, phoneMode ? Lang.s("رفيقك للقراءة والاستماع ومواقيت الصلاة") : Lang.s("رفيقك للقراءة والاستماع ومواقيت الصلاة على شاشة التلفاز"), 14, Ui.MUTED, false));
+        setupRow.addView(setupText, stackLp(0));
         setupHero.addView(setupRow);
         content.addView(setupHero, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 6)));
-        content.addView(body("هذا التطبيق مصمم لجهاز Android TV Box ويعمل بالريموت."));
-        content.addView(body("لمدينة مواقيت الصلاة: لا يستطيع أندرويد قراءة المدينة المختارة داخل تطبيق الطقس في الرسيفر مباشرة، لذلك اقترحنا مدينة من المنطقة الزمنية للجهاز. أكّدها أو اختر مدينتك يدويًا، ويمكنك تعديلها لاحقًا من الإعدادات."));
-        content.addView(heading("المدينة المقترحة: " + suggested.label()));
+        content.addView(body(phoneMode ? Lang.s("يعمل التطبيق على هاتفك باللمس، وعلى الرسيفر والشاشة بالريموت بنفس الشكل.") : Lang.s("هذا التطبيق مصمم لجهاز Android TV Box ويعمل بالريموت.")));
+        content.addView(body(Lang.s("لمدينة مواقيت الصلاة: لا يستطيع أندرويد قراءة المدينة المختارة داخل تطبيق الطقس في الرسيفر مباشرة، لذلك اقترحنا مدينة من المنطقة الزمنية للجهاز. أكّدها أو اختر مدينتك يدويًا، ويمكنك تعديلها لاحقًا من الإعدادات.")));
+        content.addView(heading(Lang.s("المدينة المقترحة: ") + suggested.label()));
         LinearLayout row = Ui.row(this);
-        Button confirm = Ui.button(this, "تأكيد هذه المدينة", 13);
+        Button confirm = Ui.button(this, Lang.s("تأكيد هذه المدينة"), 13);
         confirm.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Prefs.setCity(MainActivity.this, suggested);
@@ -689,10 +824,10 @@ public class MainActivity extends Activity {
                 history.clear(); show("home", false);
             }
         });
-        Button ipBtn = Ui.button(this, "تحديد مدينتي تلقائيًا من الإنترنت", 13);
+        Button ipBtn = Ui.button(this, Lang.s("تحديد مدينتي تلقائيًا من الإنترنت"), 13);
         ipBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                toast("جارٍ تحديد المدينة من الإنترنت...");
+                toast(Lang.s("جارٍ تحديد المدينة من الإنترنت..."));
                 io.execute(new Runnable() {
                     @Override public void run() {
                         try {
@@ -701,8 +836,8 @@ public class MainActivity extends Activity {
                                 @Override public void run() {
                                     Prefs.setCity(MainActivity.this, r.city);
                                     Prefs.setCitySource(MainActivity.this,
-                                            "تم تحديد المدينة من الإنترنت: " + r.city.label()
-                                                    + " (المصدر: " + r.source + ")");
+                                            Lang.s("تم تحديد المدينة من الإنترنت: ") + r.city.label()
+                                                    + Lang.s(" (المصدر: ") + r.source + ")");
                                     Scheduler.scheduleAll(MainActivity.this);
                                     history.clear(); show("home", false);
                                 }
@@ -710,7 +845,7 @@ public class MainActivity extends Activity {
                         } catch (Exception e) {
                             ui.post(new Runnable() {
                                 @Override public void run() {
-                                    toast("تعذّر التحديد من الإنترنت؛ أكّد المدينة المقترحة أو اختر يدويًا");
+                                    toast(Lang.s("تعذّر التحديد من الإنترنت؛ أكّد المدينة المقترحة أو اختر يدويًا"));
                                 }
                             });
                         }
@@ -718,8 +853,8 @@ public class MainActivity extends Activity {
                 });
             }
         });
-        content.addView(ipBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 42), Ui.dp(this, 4)));
-        Button manual = Ui.button(this, "اختيار مدينة أخرى يدويًا", 13);
+        content.addView(ipBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 42), Ui.dp(this, 4)));
+        Button manual = Ui.button(this, Lang.s("اختيار مدينة أخرى يدويًا"), 13);
         manual.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { show("city", true); }
         });
@@ -736,21 +871,23 @@ public class MainActivity extends Activity {
         int nextIdx = Prayer.nextPrayerIndex(this, city, now, when);
         LinearLayout hero = Ui.panel(this, true);
         LinearLayout heroRow = Ui.row(this);
-        heroRow.setGravity(Gravity.CENTER_VERTICAL);
-        heroRow.addView(Ui.logo(this, 120));
+        if (phoneMode) heroRow.setOrientation(LinearLayout.VERTICAL);
+        heroRow.setGravity(phoneMode ? Gravity.CENTER_HORIZONTAL : Gravity.CENTER_VERTICAL);
+        heroRow.addView(Ui.logo(this, phoneMode ? 92 : 120));
         LinearLayout heroText = Ui.column(this);
-        heroText.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 20), 0);
-        heroText.addView(Ui.text(this, Lang.t(this, "next_prayer") + ": " + Prayer.NAMES[nextIdx] + "  " + Prayer.format(times[nextIdx]), 18, Ui.GOLD, true));
-        heroText.addView(Ui.text(this, "بعد " + countdown(when[0].getTimeInMillis() - System.currentTimeMillis())
-                + "  •  " + city.label() + " - " + Prayer.METHODS[Prefs.method(this)], 15, Ui.TEXT, false));
-        heroRow.addView(heroText, Ui.weightLp(1, 0));
+        if (phoneMode) heroText.setPadding(Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4), 0);
+        else heroText.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 20), 0);
+        heroText.addView(Ui.text(this, Lang.t(this, "next_prayer") + ": " + Lang.s(Prayer.NAMES[nextIdx]) + "  " + Prayer.format(times[nextIdx]), phoneMode ? 16 : 18, Ui.GOLD, true));
+        heroText.addView(Ui.text(this, Lang.s("بعد ") + countdown(when[0].getTimeInMillis() - System.currentTimeMillis())
+                + "  •  " + city.label() + " - " + Lang.s(Prayer.METHODS[Prefs.method(this)]), phoneMode ? 13 : 15, Ui.TEXT, false));
+        heroRow.addView(heroText, stackLp(0));
         hero.addView(heroRow);
         content.addView(hero, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 6)));
         GridLayout g = grid(6);
         for (int i = 0; i < 6; i++) {
             final int idx = i;
-            Button b = cardButton(Prayer.NAMES[i], Prayer.format(times[i]), new View.OnClickListener() {
+            Button b = cardButton(Lang.s(Prayer.NAMES[i]), Prayer.format(times[i]), new View.OnClickListener() {
                 @Override public void onClick(View v) { show("prayer", true); }
             });
             if (i == nextIdx) Ui.accent(b);
@@ -760,25 +897,27 @@ public class MainActivity extends Activity {
 
         String[] verse = Scheduler.verseForToday();
         LinearLayout versePanel = Ui.panel(this, false);
-        versePanel.addView(Ui.text(this, "آية اليوم", 17, Ui.GOLD, true));
-        versePanel.addView(Ui.text(this, verse[0], 16, Ui.TEXT, false));
-        versePanel.addView(muted(verse[1]));
+        versePanel.addView(Ui.text(this, Lang.s("آية اليوم"), phoneMode ? 15 : 17, Ui.GOLD, true));
+        TextView verseText = Ui.text(this, verse[0], phoneMode ? 16 : 17, Ui.TEXT, false);
+        Fonts.applyQuran(verseText);
+        versePanel.addView(verseText);
+        versePanel.addView(muted(Lang.s(verse[1])));
         content.addView(versePanel, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 6)));
 
         Ramadan.Info rInfo = Ramadan.info(this);
-        Button ramadanCard = cardButton("العد التنازلي لرمضان",
-                rInfo.inRamadan ? "رمضان مبارك - تقبّل الله منا ومنكم"
-                        : "بقي " + rInfo.daysToStart() + " يومًا - " + Ramadan.dateLabel(rInfo),
+        Button ramadanCard = cardButton(Lang.s("العد التنازلي لرمضان"),
+                rInfo.inRamadan ? Lang.s("رمضان مبارك - تقبّل الله منا ومنكم")
+                        : Lang.s("بقي ") + rInfo.daysToStart() + Lang.s(" يومًا - ") + Ramadan.dateLabel(rInfo),
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { show("ramadan", true); }
                 });
         Ui.accent(ramadanCard);
-        content.addView(ramadanCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 44), Ui.dp(this, 4)));
+        content.addView(ramadanCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 44), Ui.dp(this, 4)));
 
-        content.addView(heading("تصفح سريع"));
+        content.addView(heading(Lang.s("تصفح سريع")));
         GridLayout quick = grid(6);
-        String[][] q = {{"سور القرآن", "surahs"}, {"القرّاء والتلاوات", "reciters"}, {"بحث موحّد", "search"}, {"الأذكار والأدعية", "adhkar"}, {"مواقيت الصلاة", "prayer"}, {"بث مباشر", "live"}};
+        String[][] q = {{Lang.s("سور القرآن"), "surahs"}, {Lang.s("القرّاء والتلاوات"), "reciters"}, {Lang.s("بحث موحّد"), "search"}, {Lang.s("الأذكار والأدعية"), "adhkar"}, {Lang.s("مواقيت الصلاة"), "prayer"}, {Lang.s("بث مباشر"), "live"}};
         for (final String[] item : q) {
             addToGrid(quick, cardButton(item[0], "", new View.OnClickListener() {
                 @Override public void onClick(View v) { show(item[1], true); }
@@ -788,36 +927,36 @@ public class MainActivity extends Activity {
 
         String[] recent = Prefs.recent(this);
         if (recent.length > 0) {
-            content.addView(heading("آخر ما استمعت إليه"));
+            content.addView(heading(Lang.s("آخر ما استمعت إليه")));
             for (String entry : recent) {
                 String[] p = entry.split("\\|", -1);
                 if (p.length < 3) continue;
                 final String code = p[0];
                 final int surahNum;
                 try { surahNum = Integer.parseInt(p[1]); } catch (Exception e) { continue; }
-                Button b = cardButton("سورة " + Data.SURAH_NAMES[surahNum - 1], p[2], new View.OnClickListener() {
+                Button b = cardButton(Lang.s("سورة ") + Lang.surahName(surahNum), p[2], new View.OnClickListener() {
                     @Override public void onClick(View v) { playByCode(code, surahNum); }
                 });
-                content.addView(b, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
+                content.addView(b, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
             }
         }
         java.util.Set<String> favs = Prefs.favorites(this);
         if (!favs.isEmpty()) {
-            content.addView(heading("المفضلة"));
+            content.addView(heading(Lang.s("المفضلة")));
             for (final String key : favs) {
                 if (key.startsWith("surah:")) {
                     final int n = Integer.parseInt(key.substring(6));
-                    content.addView(cardButton("سورة " + Data.SURAH_NAMES[n - 1], "قراءة", new View.OnClickListener() {
+                    content.addView(cardButton(Lang.s("سورة ") + Lang.surahName(n), Lang.s("قراءة"), new View.OnClickListener() {
                         @Override public void onClick(View v) { selectedSurah = n; show("reading", true); }
-                    }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
+                    }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
                 } else if (key.startsWith("audio:")) {
                     String[] p = key.split(":");
                     if (p.length < 3) continue;
                     final String code = p[1];
                     final int n = Integer.parseInt(p[2]);
-                    content.addView(cardButton("سورة " + Data.SURAH_NAMES[n - 1], "تلاوة مفضلة", new View.OnClickListener() {
+                    content.addView(cardButton(Lang.s("سورة ") + Lang.surahName(n), Lang.s("تلاوة مفضلة"), new View.OnClickListener() {
                         @Override public void onClick(View v) { playByCode(code, n); }
-                    }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
+                    }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
                 }
             }
         }
@@ -827,11 +966,11 @@ public class MainActivity extends Activity {
         loadRecitations(new Runnable() {
             @Override public void run() {
                 Api.Recitation r = findRecitation(code);
-                if (r == null) { toast(recitationsError != null ? recitationsError : "لم يتم العثور على التلاوة"); return; }
+                if (r == null) { toast(recitationsError != null ? recitationsError : Lang.s("لم يتم العثور على التلاوة")); return; }
                 playWithResume(r, surahNum);
             }
         });
-        if (recitations == null) toast("جارٍ تحميل التلاوات...");
+        if (recitations == null) toast(Lang.s("جارٍ تحميل التلاوات..."));
     }
 
     // ---------- surahs / reading ----------
@@ -839,53 +978,58 @@ public class MainActivity extends Activity {
         content.addView(heading(Lang.t(this, "surahs_title")));
         content.addView(muted(Lang.t(this, "choose_surah")));
         GridLayout g = grid(8);
+        java.util.List<View> items = new ArrayList<>();
         for (int i = 1; i <= 114; i++) {
             final int n = i;
-            addToGrid(g, cardButton(n + ". " + Data.SURAH_NAMES[n - 1],
-                    Data.AYAH_COUNTS[n - 1] + " آية - " + Data.revelationName(n),
+            items.add(cardButton(n + ". " + Lang.surahName(n),
+                    Data.AYAH_COUNTS[n - 1] + Lang.s(" آية - ") + Data.revelationName(n),
                     new View.OnClickListener() {
                         @Override public void onClick(View v) { selectedSurah = n; show("reading", true); }
-                    }), 50);
+                    }));
         }
+        addGridItems(g, items, 50);
         content.addView(g);
     }
 
     private void screenReading(final int surah) {
-        content.addView(heading("سورة " + Data.SURAH_NAMES[surah - 1]));
-        content.addView(muted(Data.AYAH_COUNTS[surah - 1] + " آية - " + Data.revelationName(surah) + " - النص من Quran.com"));
+        content.addView(heading(Lang.s("سورة ") + Lang.surahName(surah)));
+        content.addView(muted(Data.AYAH_COUNTS[surah - 1] + Lang.s(" آية - ") + Data.revelationName(surah) + Lang.s(" - النص من Quran.com")));
         LinearLayout row = Ui.row(this);
-        Button listen = Ui.button(this, "استماع", 13);
+        if (phoneMode) row.setOrientation(LinearLayout.VERTICAL);
+        Button listen = Ui.button(this, Lang.s("استماع"), 13);
         listen.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Api.Recitation last = Api.Recitation.parse(Prefs.lastRecitation(MainActivity.this));
                 if (last != null && last.surahs.contains(surah)) {
                     playWithResume(last, surah);
                 } else {
-                    toast("اختر قارئًا أولًا");
+                    toast(Lang.s("اختر قارئًا أولًا"));
                     show("reciters", true);
                 }
             }
         });
         final String favKey = "surah:" + surah;
-        final Button fav = Ui.button(this, Prefs.isFavorite(this, favKey) ? "إزالة من المفضلة" : "إضافة إلى المفضلة", 13);
+        final Button fav = Ui.button(this, Prefs.isFavorite(this, favKey) ? Lang.s("إزالة من المفضلة") : Lang.s("إضافة إلى المفضلة"), 13);
         fav.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean added = Prefs.toggleFavorite(MainActivity.this, favKey);
-                fav.setText(added ? "إزالة من المفضلة" : "إضافة إلى المفضلة");
+                fav.setText(added ? Lang.s("إزالة من المفضلة") : Lang.s("إضافة إلى المفضلة"));
             }
         });
-        Button choose = Ui.button(this, "اختيار قارئ", 13);
+        Button choose = Ui.button(this, Lang.s("اختيار قارئ"), 13);
         choose.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { show("reciters", true); }
         });
-        row.addView(listen, Ui.weightLp(1, Ui.dp(this, 6)));
-        row.addView(choose, Ui.weightLp(1, Ui.dp(this, 6)));
-        row.addView(fav, Ui.weightLp(1, Ui.dp(this, 6)));
+        row.addView(listen, stackLp(Ui.dp(this, 6)));
+        row.addView(choose, stackLp(Ui.dp(this, 6)));
+        row.addView(fav, stackLp(Ui.dp(this, 6)));
         content.addView(row);
 
-        final TextView textView = Ui.text(this, "جارٍ تحميل نص السورة...", 20, Ui.TEXT, false);
+        final TextView textView = Ui.text(this, Lang.s("جارٍ تحميل نص السورة..."), phoneMode ? 19 : 21, Ui.TEXT, false);
+        Fonts.applyQuran(textView);
         textView.setBackgroundResource(R.drawable.panel_bg);
-        textView.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 14));
+        if (phoneMode) textView.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        else textView.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 14));
         content.addView(textView);
         io.execute(new Runnable() {
             @Override public void run() {
@@ -912,7 +1056,7 @@ public class MainActivity extends Activity {
                 } catch (Exception e) {
                     ui.post(new Runnable() {
                         @Override public void run() {
-                            textView.setText("تعذّر تحميل نص السورة. تحقق من اتصال الإنترنت ثم ارجع وحاول مرة أخرى.");
+                            textView.setText(Lang.s("تعذّر تحميل نص السورة. تحقق من اتصال الإنترنت ثم ارجع وحاول مرة أخرى."));
                         }
                     });
                 }
@@ -923,11 +1067,11 @@ public class MainActivity extends Activity {
     // ---------- reciters / player ----------
     private void screenReciters(final String filter) {
         content.addView(heading(Lang.t(this, "reciters_title")));
-        content.addView(muted("المصدر: MP3Quran - ابحث باسم القارئ أو الرواية"));
+        content.addView(muted(Lang.s("المصدر: MP3Quran - ابحث باسم القارئ أو الرواية")));
         final EditText search = searchBox(Lang.t(this, "search_reciter"));
         search.setText(filter);
         LinearLayout row = Ui.row(this);
-        Button go = Ui.button(this, "بحث", 13);
+        Button go = Ui.button(this, Lang.s("بحث"), 13);
         go.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { screenRecitersRefresh(search.getText().toString()); }
         });
@@ -951,9 +1095,9 @@ public class MainActivity extends Activity {
     private void fillReciters(final LinearLayout holder, final String filter) {
         holder.removeAllViews();
         if (recitations == null) {
-            holder.addView(body(recitationsError != null ? recitationsError : "جارٍ تحميل قائمة القرّاء..."));
+            holder.addView(body(recitationsError != null ? recitationsError : Lang.s("جارٍ تحميل قائمة القرّاء...")));
             if (recitationsError != null) {
-                Button retry = Ui.button(this, "إعادة المحاولة", 13);
+                Button retry = Ui.button(this, Lang.s("إعادة المحاولة"), 13);
                 retry.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         recitationsError = null;
@@ -972,13 +1116,15 @@ public class MainActivity extends Activity {
         String q = Api.normalize(filter);
         GridLayout g = grid(5);
         int shown = 0;
+        java.util.List<View> items = new ArrayList<>();
         for (final Api.Recitation r : recitations) {
             if (!q.isEmpty() && !Api.normalize(r.reciterName + " " + r.riwayah + " " + Api.styleArabic(r.style)).contains(q)) continue;
             shown++;
-            addToGrid(g, cardButton(r.reciterName, r.subLabel(), new View.OnClickListener() {
+            items.add(cardButton(r.reciterName, r.subLabel(), new View.OnClickListener() {
                 @Override public void onClick(View v) { selectedRecitation = r; show("reciterSurahs", true); }
-            }), 54);
+            }));
         }
+        addGridItems(g, items, 54);
         holder.addView(muted(Lang.t(this, "results") + ": " + shown + " / " + recitations.size()), 0);
         holder.addView(g);
     }
@@ -986,16 +1132,18 @@ public class MainActivity extends Activity {
     private void screenReciterSurahs(final Api.Recitation r) {
         if (r == null) { show("reciters", false); return; }
         content.addView(heading(r.reciterName));
-        content.addView(muted(r.subLabel() + " - المصدر: MP3Quran"));
+        content.addView(muted(r.subLabel() + Lang.s(" - المصدر: MP3Quran")));
         GridLayout g = grid(8);
+        java.util.List<View> items = new ArrayList<>();
         for (final Integer n : r.surahs) {
-            addToGrid(g, cardButton(n + ". " + Data.SURAH_NAMES[n - 1],
-                    Data.AYAH_COUNTS[n - 1] + " آية", new View.OnClickListener() {
+            items.add(cardButton(n + ". " + Lang.surahName(n),
+                    Data.AYAH_COUNTS[n - 1] + Lang.s(" آية"), new View.OnClickListener() {
                         @Override public void onClick(View v) {
                             playWithResume(r, n);
                         }
-                    }), 50);
+                    }));
         }
+        addGridItems(g, items, 50);
         content.addView(g);
     }
 
@@ -1011,7 +1159,7 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(this)
                     .setTitle(Lang.t(this, "resume_title") + " - " + fmtTime(saved))
                     .setMessage(Lang.t(this, "resume_q") + "\n"
-                            + Data.SURAH_NAMES[surahNum - 1] + " - " + r.reciterName
+                            + Lang.surahName(surahNum) + " - " + r.reciterName
                             + " (" + fmtTime(saved) + ")")
                     .setPositiveButton(Lang.t(this, "resume_continue"), new DialogInterface.OnClickListener() {
                         @Override public void onClick(DialogInterface d, int w) {
@@ -1036,17 +1184,18 @@ public class MainActivity extends Activity {
     private void screenPlayer() {
         Api.Recitation r = Player.recitation() != null ? Player.recitation() : selectedRecitation;
         int surah = Player.surah() > 0 ? Player.surah() : selectedSurah;
-        if (r == null) { content.addView(body("اختر قارئًا وسورة للاستماع")); return; }
+        if (r == null) { content.addView(body(Lang.s("اختر قارئًا وسورة للاستماع"))); return; }
         // Ornate player panel (v1.8): reciter on top, glowing light
         // progress toward the mushaf, current ayah at the bottom.
         FrameLayout panelFrame = new FrameLayout(this);
         panelFrame.setBackgroundResource(R.drawable.hero_bg);
         LinearLayout panel = Ui.column(this);
-        panel.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 10));
+        if (phoneMode) panel.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 8));
+        else panel.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 10));
         TextView reciterTop = Ui.text(this, r.reciterName + "  •  " + r.subLabel(), 14, Ui.GOLD, true);
         reciterTop.setGravity(Gravity.CENTER);
         panel.addView(reciterTop);
-        TextView surahTop = Ui.text(this, "سورة " + Data.SURAH_NAMES[surah - 1], 17, Ui.TEXT, true);
+        TextView surahTop = Ui.text(this, Lang.s("سورة ") + Lang.surahName(surah), 17, Ui.TEXT, true);
         surahTop.setGravity(Gravity.CENTER);
         panel.addView(surahTop);
 
@@ -1059,7 +1208,7 @@ public class MainActivity extends Activity {
             @Override public void onTogglePlay() { Player.savePosition(MainActivity.this); Player.toggle(); }
         });
         panel.addView(lightProgress, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 64)));
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 62 : 64)));
         timeLabel = muted("0:00 / 0:00");
         timeLabel.setGravity(Gravity.CENTER);
         panel.addView(timeLabel);
@@ -1086,11 +1235,19 @@ public class MainActivity extends Activity {
         row.addView(prev, Ui.weightLp(1, Ui.dp(this, 3)));
         row.addView(playButton, Ui.weightLp(1, Ui.dp(this, 3)));
         row.addView(next, Ui.weightLp(1, Ui.dp(this, 3)));
-        row.addView(read, Ui.weightLp(1, Ui.dp(this, 3)));
-        row.addView(fav, Ui.weightLp(0.5f, Ui.dp(this, 3)));
-        panel.addView(row);
+        if (phoneMode) {
+            panel.addView(row);
+            LinearLayout row2 = Ui.row(this);
+            row2.addView(read, Ui.weightLp(1, Ui.dp(this, 3)));
+            row2.addView(fav, Ui.weightLp(0.5f, Ui.dp(this, 3)));
+            panel.addView(row2);
+        } else {
+            row.addView(read, Ui.weightLp(1, Ui.dp(this, 3)));
+            row.addView(fav, Ui.weightLp(0.5f, Ui.dp(this, 3)));
+            panel.addView(row);
+        }
 
-        trackStatus = muted("جارٍ تحميل نص السورة وتوقيتات الكلمات...");
+        trackStatus = muted(Lang.s("جارٍ تحميل نص السورة وتوقيتات الكلمات..."));
         panel.addView(trackStatus);
         FrameLayout ayahFrame = new FrameLayout(this);
         ayahFrame.setBackgroundResource(R.drawable.panel_bg);
@@ -1101,14 +1258,15 @@ public class MainActivity extends Activity {
         ayahCol.addView(trackAyahLabel);
         trackScroll = new ScrollView(this);
         trackScroll.setFocusable(false);
-        trackText = Ui.text(this, "", 24, Ui.TEXT, false);
+        trackText = Ui.text(this, "", phoneMode ? 20 : 24, Ui.TEXT, false);
+        Fonts.applyQuran(trackText);
         trackText.setGravity(Gravity.CENTER);
         trackText.setLineSpacing(0, 1.5f);
         trackText.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
         trackScroll.addView(trackText, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         ayahCol.addView(trackScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 130)));
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 148 : 130)));
         translationText = Ui.text(this, "", 13, Ui.MUTED, false);
         translationText.setGravity(Gravity.CENTER);
         translationText.setVisibility(Lang.translationId(this) > 0 ? View.VISIBLE : View.GONE);
@@ -1160,7 +1318,7 @@ public class MainActivity extends Activity {
         trackSurah = surah;
         trackWords = null; trackTimings = null; lastTrackIndex = -2;
         shownAyah = -1; shownWord = -1;
-        if (trackStatus != null) trackStatus.setText("جارٍ تحميل نص السورة وتوقيتات الكلمات...");
+        if (trackStatus != null) trackStatus.setText(Lang.s("جارٍ تحميل نص السورة وتوقيتات الكلمات..."));
         if (trackText != null) trackText.setText("");
         io.execute(new Runnable() {
             @Override public void run() {
@@ -1193,9 +1351,9 @@ public class MainActivity extends Activity {
                         timings = Api.ayahTimings(MainActivity.this, r.code, surah);
                         if (timings != null && timings.isEmpty()) timings = null;
                     } catch (Exception ignored) { timings = null; }
-                    if (timings != null) note = "تظهر الآية الحالية فقط وتُستبدل مع انتقال القارئ (توقيت الكلمات غير متوفر لهذه التلاوة)";
+                    if (timings != null) note = Lang.s("تظهر الآية الحالية فقط وتُستبدل مع انتقال القارئ (توقيت الكلمات غير متوفر لهذه التلاوة)");
                 }
-                if (timings == null) note = "تتبّع الكلمات غير متوفر لهذه التلاوة - تظهر الآية الأولى فقط دون مزامنة";
+                if (timings == null) note = Lang.s("تتبّع الكلمات غير متوفر لهذه التلاوة - تظهر الآية الأولى فقط دون مزامنة");
                 java.util.List<String> translations = null;
                 int trId = Lang.translationId(MainActivity.this);
                 if (trId > 0) {
@@ -1215,7 +1373,7 @@ public class MainActivity extends Activity {
                         lastTrackIndex = -2; shownAyah = -1; shownWord = -1;
                         if (trackStatus != null) {
                             trackStatus.setText(fNote != null ? fNote
-                                    : "الآية الحالية فقط: الكلمة المضيئة بالذهبي هي ما يُقرأ الآن");
+                                    : Lang.s("الآية الحالية فقط: الكلمة المضيئة بالذهبي هي ما يُقرأ الآن"));
                         }
                         renderCurrentAyah(firstTrackAyah(), 0);
                         updateHighlight();
@@ -1236,8 +1394,8 @@ public class MainActivity extends Activity {
         if (ayah == shownAyah && wordPosition == shownWord) return;
         shownAyah = ayah; shownWord = wordPosition; shownWordOffset = -1;
         if (trackAyahLabel != null) {
-            trackAyahLabel.setText("سورة " + Data.SURAH_NAMES[Math.max(0, trackSurah - 1)]
-                    + " - الآية " + ayah);
+            trackAyahLabel.setText(Lang.s("سورة ") + Lang.surahName(Math.max(1, trackSurah))
+                    + Lang.s(" - الآية ") + ayah);
         }
         if (translationText != null) {
             if (transList != null && transSurah == trackSurah
@@ -1249,7 +1407,7 @@ public class MainActivity extends Activity {
             }
         }
         if (trackWords == null || trackWords.isEmpty()) {
-            trackText.setText("تعذّر تحميل نص السورة. تحقق من اتصال الإنترنت.");
+            trackText.setText(Lang.s("تعذّر تحميل نص السورة. تحقق من اتصال الإنترنت."));
             return;
         }
         List<Api.Word> words = new ArrayList<>();
@@ -1262,6 +1420,7 @@ public class MainActivity extends Activity {
         // Smaller type for long ayahs so they fit/scroll elegantly in the box.
         float sp = words.size() <= 12 ? 30f : words.size() <= 30 ? 26f
                 : words.size() <= 65 ? 22f : 19f;
+        if (phoneMode) sp -= 5f; // phone: ayah fits without a huge box
         trackText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sp);
         StringBuilder sb = new StringBuilder();
         int hlStart = -1, hlEnd = -1;
@@ -1351,7 +1510,7 @@ public class MainActivity extends Activity {
         playerBar.removeAllViews();
         playerBar.addView(Ui.logoMark(this, 24));
         LinearLayout texts = Ui.column(this);
-        TextView label = Ui.text(this, "سورة " + Data.SURAH_NAMES[Player.surah() - 1]
+        TextView label = Ui.text(this, Lang.s("سورة ") + Lang.surahName(Player.surah())
                 + " - " + r.reciterName, 11, Ui.GOLD, true);
         label.setSingleLine(true);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1364,7 +1523,7 @@ public class MainActivity extends Activity {
         playerBar.addView(texts, Ui.weightLp(3, Ui.dp(this, 4)));
         Button toggle = Ui.button(this, Player.isPlaying() ? "⏸" : "▶", 13);
         toggle.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.toggle(); } });
-        Button open = Ui.button(this, "المشغّل", 11);
+        Button open = Ui.button(this, Lang.s("المشغّل"), 11);
         open.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { show("player", true); } });
         Button close = Ui.button(this, Lang.t(this, "close"), 11);
         close.setOnClickListener(new View.OnClickListener() {
@@ -1374,6 +1533,11 @@ public class MainActivity extends Activity {
                 refreshPlayerBar();
             }
         });
+        if (phoneMode) {
+            toggle.setMinHeight(Ui.dp(this, 44)); toggle.setMinimumHeight(Ui.dp(this, 44));
+            open.setMinHeight(Ui.dp(this, 44)); open.setMinimumHeight(Ui.dp(this, 44));
+            close.setMinHeight(Ui.dp(this, 44)); close.setMinimumHeight(Ui.dp(this, 44));
+        }
         playerBar.addView(toggle, Ui.weightLp(0.5f, Ui.dp(this, 2)));
         playerBar.addView(open, Ui.weightLp(0.8f, Ui.dp(this, 2)));
         playerBar.addView(close, Ui.weightLp(0.8f, Ui.dp(this, 2)));
@@ -1381,7 +1545,7 @@ public class MainActivity extends Activity {
 
     /** Plain text of the ayah currently being recited (mini-player). */
     private String currentAyahPlainText() {
-        if (trackWords == null || trackWords.isEmpty()) return "جارٍ تتبّع الآية...";
+        if (trackWords == null || trackWords.isEmpty()) return Lang.s("جارٍ تتبّع الآية...");
         int ayah = firstTrackAyah();
         if (trackTimings != null && !trackTimings.isEmpty()) {
             int idx = Api.timingIndexAt(trackTimings, Player.position());
@@ -1392,7 +1556,7 @@ public class MainActivity extends Activity {
             if (sb.length() > 0) sb.append(' ');
             sb.append(w.text);
         }
-        return sb.length() > 0 ? sb.toString() + " ﴿" + ayah + "﴾" : "جارٍ تتبّع الآية...";
+        return sb.length() > 0 ? sb.toString() + " ﴿" + ayah + "﴾" : Lang.s("جارٍ تتبّع الآية...");
     }
 
     // ---------- live broadcast (v1.8) ----------
@@ -1406,11 +1570,11 @@ public class MainActivity extends Activity {
         Player.savePosition(this);
         content.addView(heading(Lang.t(this, "live")));
         LinearLayout row = Ui.row(this);
-        Button makkahBtn = Ui.button(this, "الحرم المكي - قناة القرآن الكريم", 12);
+        Button makkahBtn = Ui.button(this, Lang.s("الحرم المكي - قناة القرآن الكريم"), 12);
         makkahBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { liveChannel = "makkah"; show("live", false); }
         });
-        Button madinahBtn = Ui.button(this, "المسجد النبوي - قناة السنة النبوية", 12);
+        Button madinahBtn = Ui.button(this, Lang.s("المسجد النبوي - قناة السنة النبوية"), 12);
         madinahBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { liveChannel = "madinah"; show("live", false); }
         });
@@ -1420,12 +1584,12 @@ public class MainActivity extends Activity {
         final boolean makkah = !"madinah".equals(liveChannel);
         content.addView(Ui.text(this,
                 Lang.t(this, makkah ? "makkah_live" : "madinah_live"), 14, Ui.GOLD, true));
-        final TextView status = muted("جارٍ الاتصال بالبث المباشر...");
+        final TextView status = muted(Lang.s("جارٍ الاتصال بالبث المباشر..."));
         content.addView(status);
         final FrameLayout stage = new FrameLayout(this);
         stage.setBackgroundColor(Color.BLACK);
         content.addView(stage, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                Ui.dp(this, 430), Ui.dp(this, 4)));
+                Ui.dp(this, phoneMode ? 198 : 430), Ui.dp(this, 4)));
         final String hls = makkah ? Guard.liveMakkah() : Guard.liveMadinah();
         final String yt = makkah ? Guard.liveMakkahYt() : Guard.liveMadinahYt();
         if (hls != null && !hls.isEmpty()) {
@@ -1433,23 +1597,23 @@ public class MainActivity extends Activity {
             liveVideo.setVideoURI(Uri.parse(hls));
             liveVideo.setOnPreparedListener(new android.media.MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(android.media.MediaPlayer mp) {
-                    status.setText("البث المباشر يعمل الآن - زر الرجوع للخروج");
+                    status.setText(Lang.s("البث المباشر يعمل الآن - زر الرجوع للخروج"));
                     liveVideo.start();
                 }
             });
             liveVideo.setOnErrorListener(new android.media.MediaPlayer.OnErrorListener() {
                 @Override public boolean onError(android.media.MediaPlayer mp, int what, int extra) {
-                    status.setText("تعذّر تشغيل البث المباشر HLS؛ جرّب زر يوتيوب البديل أسفل الشاشة.");
+                    status.setText(Lang.s("تعذّر تشغيل البث المباشر HLS؛ جرّب زر يوتيوب البديل أسفل الشاشة."));
                     return true;
                 }
             });
             stage.addView(liveVideo, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-            liveVideo.requestFocus();
+            if (!phoneMode) liveVideo.requestFocus();
         } else {
-            status.setText("البث المباشر عبر يوتيوب الرسمي");
+            status.setText(Lang.s("البث المباشر عبر يوتيوب الرسمي"));
         }
-        Button ytBtn = Ui.button(this, "تشغيل عبر يوتيوب (بديل رسمي)", 12);
+        Button ytBtn = Ui.button(this, Lang.s("تشغيل عبر يوتيوب (بديل رسمي)"), 12);
         ytBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 stopLive();
@@ -1459,48 +1623,90 @@ public class MainActivity extends Activity {
                 ws.setJavaScriptEnabled(true);
                 ws.setMediaPlaybackRequiresUserGesture(false);
                 ws.setDomStorageEnabled(true);
+                ws.setLoadWithOverviewMode(true);
+                ws.setUseWideViewPort(true);
+                try {
+                    android.webkit.CookieManager.getInstance()
+                            .setAcceptThirdPartyCookies(liveWeb, true);
+                } catch (Exception ignored) {}
                 liveWeb.setWebChromeClient(new WebChromeClient());
-                String html = "<html><body style='margin:0;background:#000'>"
-                        + "<iframe width='100%' height='100%' src='" + yt
-                        + "' frameborder='0' allow='autoplay; encrypted-media' allowfullscreen></iframe>"
-                        + "</body></html>";
-                liveWeb.loadDataWithBaseURL("https://www.youtube.com", html,
-                        "text/html", "UTF-8", null);
+                liveWeb.setWebViewClient(new android.webkit.WebViewClient() {
+                    @Override public void onReceivedError(WebView view,
+                            android.webkit.WebResourceRequest request,
+                            android.webkit.WebResourceError error) {
+                        if (request != null && request.isForMainFrame())
+                            status.setText(Lang.s("تعذّر تحميل مشغّل يوتيوب داخل التطبيق؛ ")
+                                    + Lang.s("جرّب زر «فتح في تطبيق يوتيوب» أسفل الشاشة، ")
+                                    + Lang.s("أو ارجع للبث المباشر الأساسي."));
+                    }
+                });
+                // Load the official embed directly (the old iframe in a
+                // height-less page collapsed and unmuted autoplay is
+                // blocked by YouTube): muted autoplay + inline play,
+                // tap the speaker in the player for sound.
+                String sep = yt.contains("?") ? "&" : "?";
+                liveWeb.loadUrl(yt + sep + "mute=1&playsinline=1&rel=0");
                 stage.addView(liveWeb, new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-                status.setText("البث عبر يوتيوب - زر الرجوع للخروج");
+                status.setText(Lang.s("البث عبر يوتيوب يبدأ صامتًا؛ اضغط أيقونة الصوت في المشغّل لتشغيل الصوت"));
             }
         });
-        content.addView(ytBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
-        content.addView(muted("مصدر البث: هيئة الإذاعة والتلفزيون السعودية (قناة القرآن الكريم / قناة السنة النبوية). إن توقف البث أرسل للمطوّر رابط مصدر بديل."));
+        content.addView(ytBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        Button ytAppBtn = Ui.button(this, Lang.s("فتح في تطبيق يوتيوب"), 12);
+        ytAppBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String channel = null;
+                try { channel = Uri.parse(yt).getQueryParameter("channel"); }
+                catch (Exception ignored) {}
+                String liveUrl = channel != null && !channel.isEmpty()
+                        ? "https://www.youtube.com/channel/" + channel + "/live"
+                        : yt;
+                try {
+                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(liveUrl));
+                    intent.setPackage("com.google.android.youtube");
+                    startActivity(intent);
+                } catch (Exception e1) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(liveUrl)));
+                    } catch (Exception e2) {
+                        toast(Lang.s("لا يوجد تطبيق يوتيوب أو متصفح على هذا الجهاز؛ استخدم البث المباشر الأساسي"));
+                    }
+                }
+            }
+        });
+        content.addView(ytAppBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("مصدر البث: هيئة الإذاعة والتلفزيون السعودية (قناة القرآن الكريم / قناة السنة النبوية). إن توقف البث أرسل للمطوّر رابط مصدر بديل.")));
     }
 
     // ---------- search ----------
     private EditText searchBox(String hint) {
         EditText e = new EditText(this);
         e.setHint(hint);
-        e.setTextSize(16);
+        e.setTextSize(phoneMode ? 15 : 16);
         e.setTextColor(new android.content.res.ColorStateList(
                 new int[][]{{android.R.attr.state_focused}, {}},
                 new int[]{0xFF0A0700, Ui.TEXT}));
         e.setHintTextColor(new android.content.res.ColorStateList(
                 new int[][]{{android.R.attr.state_focused}, {}},
                 new int[]{0xFF4A3808, Ui.MUTED}));
-        e.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        e.setTypeface(Fonts.bold(this)); e.setIncludeFontPadding(false);
         e.setBackgroundResource(R.drawable.card_bg);
-        e.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        e.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        e.setLayoutDirection(Lang.rtl(this) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        e.setGravity((Lang.rtl(this) ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
         e.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
         e.setSingleLine(true);
-        e.setShowSoftInputOnFocus(false);
+        // TV: in-app keyboard, system keyboard never auto-opens.
+        // Phone: tapping the field opens the system keyboard.
+        e.setShowSoftInputOnFocus(phoneMode);
+        if (phoneMode) e.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
         return e;
     }
     private void screenSearch() {
-        content.addView(heading("بحث موحّد"));
-        content.addView(muted("ابحث باسم سورة أو قارئ أو كلمة من آية"));
-        final EditText box = searchBox("اكتب كلمة البحث...");
+        content.addView(heading(Lang.s("بحث موحّد")));
+        content.addView(muted(Lang.s("ابحث باسم سورة أو قارئ أو كلمة من آية")));
+        final EditText box = searchBox(Lang.s("اكتب كلمة البحث..."));
         LinearLayout row = Ui.row(this);
-        Button go = Ui.button(this, "بحث", 13);
+        Button go = Ui.button(this, Lang.s("بحث"), 13);
         row.addView(box, Ui.weightLp(3, Ui.dp(this, 6)));
         row.addView(go, Ui.weightLp(1, Ui.dp(this, 6)));
         content.addView(row);
@@ -1510,6 +1716,11 @@ public class MainActivity extends Activity {
         };
         addSearchTools(box, doSearch);
         content.addView(results);
+        if (pendingRemoteSearch != null && !pendingRemoteSearch.isEmpty()) {
+            box.setText(pendingRemoteSearch);
+            pendingRemoteSearch = null;
+            box.post(new Runnable() { @Override public void run() { doSearch.run(); } });
+        }
         go.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { doSearch.run(); }
         });
@@ -1517,23 +1728,23 @@ public class MainActivity extends Activity {
     }
     private void runSearch(final String query, final LinearLayout results) {
         results.removeAllViews();
-        if (query.isEmpty()) { results.addView(muted("اكتب كلمة للبحث")); return; }
+        if (query.isEmpty()) { results.addView(muted(Lang.s("اكتب كلمة للبحث"))); return; }
         String q = Api.normalize(query);
         boolean any = false;
-        results.addView(heading("السور"));
+        results.addView(heading(Lang.s("السور")));
         for (int i = 1; i <= 114; i++) {
-            if (Api.normalize(Data.SURAH_NAMES[i - 1]).contains(q) || String.valueOf(i).equals(query)) {
+            if (Api.normalize(Data.SURAH_NAMES[i - 1]).contains(q) || Api.normalize(Lang.surahName(i)).contains(q) || String.valueOf(i).equals(query)) {
                 any = true;
                 final int n = i;
-                results.addView(cardButton(n + ". " + Data.SURAH_NAMES[n - 1], Data.AYAH_COUNTS[n - 1] + " آية",
+                results.addView(cardButton(n + ". " + Lang.surahName(n), Data.AYAH_COUNTS[n - 1] + Lang.s(" آية"),
                         new View.OnClickListener() {
                             @Override public void onClick(View v) { selectedSurah = n; show("reading", true); }
-                        }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 48), Ui.dp(this, 5)));
+                        }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 48), Ui.dp(this, 5)));
             }
         }
-        results.addView(heading("القرّاء"));
+        results.addView(heading(Lang.s("القرّاء")));
         if (recitations == null) {
-            results.addView(muted(recitationsError != null ? recitationsError : "جارٍ تحميل القرّاء... أعد البحث بعد لحظات"));
+            results.addView(muted(recitationsError != null ? recitationsError : Lang.s("جارٍ تحميل القرّاء... أعد البحث بعد لحظات")));
             loadRecitations(null);
         } else {
             int shown = 0;
@@ -1546,11 +1757,11 @@ public class MainActivity extends Activity {
                     }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 52), Ui.dp(this, 5)));
                 }
             }
-            if (shown == 0) results.addView(muted("لا قرّاء مطابقين"));
+            if (shown == 0) results.addView(muted(Lang.s("لا قرّاء مطابقين")));
         }
-        results.addView(heading("نتائج من الآيات - Quran.com"));
+        results.addView(heading(Lang.s("نتائج من الآيات - Quran.com")));
         final LinearLayout verseHolder = Ui.column(this);
-        verseHolder.addView(muted("جارٍ البحث في الآيات..."));
+        verseHolder.addView(muted(Lang.s("جارٍ البحث في الآيات...")));
         results.addView(verseHolder);
         io.execute(new Runnable() {
             @Override public void run() {
@@ -1559,10 +1770,10 @@ public class MainActivity extends Activity {
                     ui.post(new Runnable() {
                         @Override public void run() {
                             verseHolder.removeAllViews();
-                            if (hits.isEmpty()) { verseHolder.addView(muted("لا نتائج آيات")); return; }
+                            if (hits.isEmpty()) { verseHolder.addView(muted(Lang.s("لا نتائج آيات"))); return; }
                             for (final Api.VerseHit h : hits) {
                                 String label = (h.surah >= 1 && h.surah <= 114)
-                                        ? "سورة " + Data.SURAH_NAMES[h.surah - 1] + " - آية " + h.ayah : h.verseKey;
+                                        ? Lang.s("سورة ") + Lang.surahName(h.surah) + Lang.s(" - آية ") + h.ayah : h.verseKey;
                                 verseHolder.addView(cardButton(label, h.text, new View.OnClickListener() {
                                     @Override public void onClick(View v) {
                                         if (h.surah >= 1) { selectedSurah = h.surah; show("reading", true); }
@@ -1575,13 +1786,13 @@ public class MainActivity extends Activity {
                     ui.post(new Runnable() {
                         @Override public void run() {
                             verseHolder.removeAllViews();
-                            verseHolder.addView(muted("تعذّر بحث الآيات الآن. تحقق من الإنترنت."));
+                            verseHolder.addView(muted(Lang.s("تعذّر بحث الآيات الآن. تحقق من الإنترنت.")));
                         }
                     });
                 }
             }
         });
-        if (!any) results.addView(muted("قد تظهر نتائج الآيات أعلاه بعد التحميل"));
+        if (!any) results.addView(muted(Lang.s("قد تظهر نتائج الآيات أعلاه بعد التحميل")));
     }
 
 
@@ -1596,9 +1807,9 @@ public class MainActivity extends Activity {
     };
     private String adhkarCatTitle(String key) {
         if (key != null && key.startsWith("hisn:"))
-            return "حصن المسلم" + (hisnChapterTitle.isEmpty() ? "" : " - " + hisnChapterTitle);
-        for (String[] c : ADHKAR_CATS) if (c[0].equals(key)) return c[1];
-        return "الأذكار والأدعية";
+            return Lang.s("حصن المسلم") + (hisnChapterTitle.isEmpty() ? "" : " - " + Lang.hisnTitle(hisnChapterId, hisnChapterTitle));
+        for (String[] c : ADHKAR_CATS) if (c[0].equals(key)) return Lang.s(c[1]);
+        return Lang.s("الأذكار والأدعية");
     }
 
     private void openHisnChapter(String action, int item, boolean push) {
@@ -1619,36 +1830,36 @@ public class MainActivity extends Activity {
     }
 
     private void screenAdhkar() {
-        content.addView(heading("الأذكار والأدعية"));
-        content.addView(muted("نص وصوت من حصن المسلم - اختر قسمًا للقراءة والاستماع"));
-        Button hisnCard = cardButton("حصن المسلم كاملًا",
-                "132 بابًا - 267 ذكرًا ودعاءً - نص وصوت وبحث في الأبواب",
+        content.addView(heading(Lang.s("الأذكار والأدعية")));
+        content.addView(muted(Lang.s("نص وصوت من حصن المسلم - اختر قسمًا للقراءة والاستماع")));
+        Button hisnCard = cardButton(Lang.s("حصن المسلم كاملًا"),
+                Lang.s("132 بابًا - 267 ذكرًا ودعاءً - نص وصوت وبحث في الأبواب"),
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { show("hisn", true); }
                 });
         Ui.accent(hisnCard);
-        content.addView(hisnCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 46), Ui.dp(this, 4)));
+        content.addView(hisnCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 46), Ui.dp(this, 4)));
         GridLayout g = grid(4);
         for (final String[] c : ADHKAR_CATS) {
-            addToGrid(g, cardButton(c[1], "قراءة واستماع", new View.OnClickListener() {
+            addToGrid(g, cardButton(Lang.s(c[1]), Lang.s("قراءة واستماع"), new View.OnClickListener() {
                 @Override public void onClick(View v) { adhkarCategory = c[0]; show("adhkarCategory", true); }
             }), 46);
         }
         content.addView(g);
-        content.addView(heading("استماع مباشر - إذاعة الأذكار"));
+        content.addView(heading(Lang.s("استماع مباشر - إذاعة الأذكار")));
         LinearLayout row = Ui.row(this);
-        Button sabah = Ui.button(this, "إذاعة أذكار الصباح", 13);
+        Button sabah = Ui.button(this, Lang.s("إذاعة أذكار الصباح"), 13);
         sabah.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                Player.playUrl(MainActivity.this, "إذاعة أذكار الصباح",
+                Player.playUrl(MainActivity.this, Lang.s("إذاعة أذكار الصباح"),
                         Guard.radioBase() + "/athkar_sabah", null);
                 refreshPlayerBar();
             }
         });
-        Button masa = Ui.button(this, "إذاعة أذكار المساء", 13);
+        Button masa = Ui.button(this, Lang.s("إذاعة أذكار المساء"), 13);
         masa.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                Player.playUrl(MainActivity.this, "إذاعة أذكار المساء",
+                Player.playUrl(MainActivity.this, Lang.s("إذاعة أذكار المساء"),
                         Guard.radioBase() + "/athkar_masa", null);
                 refreshPlayerBar();
             }
@@ -1656,7 +1867,7 @@ public class MainActivity extends Activity {
         row.addView(sabah, Ui.weightLp(1, Ui.dp(this, 5)));
         row.addView(masa, Ui.weightLp(1, Ui.dp(this, 5)));
         content.addView(row);
-        content.addView(muted("المصدر: حصن المسلم للشيخ سعيد بن علي بن وهف القحطاني (نص وصوت)، وإذاعتا الأذكار من MP3Quran."));
+        content.addView(muted(Lang.s("المصدر: حصن المسلم للشيخ سعيد بن علي بن وهف القحطاني (نص وصوت)، وإذاعتا الأذكار من MP3Quran.")));
     }
 
     private void screenAdhkarCategory(final String key) {
@@ -1678,10 +1889,10 @@ public class MainActivity extends Activity {
             }
             adhkarItems = items;
             fillAdhkar(holder, key, items,
-                    "أدعية من القرآن الكريم مع مراجعها - النص فقط في هذا القسم، والصوت في بقية الأقسام وإذاعتي الأذكار.");
+                    Lang.s("أدعية من القرآن الكريم مع مراجعها - النص فقط في هذا القسم، والصوت في بقية الأقسام وإذاعتي الأذكار."));
             return;
         }
-        holder.addView(body("جارٍ تحميل الأذكار..."));
+        holder.addView(body(Lang.s("جارٍ تحميل الأذكار...")));
         String chaptersCsv = "";
         for (String[] c : ADHKAR_CATS) if (c[0].equals(key)) chaptersCsv = c[2];
         final String[] chapters = chaptersCsv.split(",");
@@ -1693,7 +1904,7 @@ public class MainActivity extends Activity {
                     try {
                         List<Api.AdhkarItem> part = Api.adhkarChapter(MainActivity.this, Integer.parseInt(ch.trim()));
                         all.addAll(part);
-                    } catch (Exception e) { error = "تعذّر تحميل بعض الأذكار. تحقق من الإنترنت ثم أعد المحاولة."; }
+                    } catch (Exception e) { error = Lang.s("تعذّر تحميل بعض الأذكار. تحقق من الإنترنت ثم أعد المحاولة."); }
                 }
                 if (Lang.translationId(MainActivity.this) > 0 && !all.isEmpty()) {
                     java.util.Map<Integer, String> trMap = new java.util.HashMap<>();
@@ -1716,8 +1927,8 @@ public class MainActivity extends Activity {
                         if (!"adhkarCategory".equals(currentScreen) || !key.equals(adhkarCategory)) return;
                         holder.removeAllViews();
                         if (all.isEmpty()) {
-                            holder.addView(body(fError != null ? fError : "لا توجد أذكار متاحة الآن."));
-                            Button retry = Ui.button(MainActivity.this, "إعادة المحاولة", 16);
+                            holder.addView(body(fError != null ? fError : Lang.s("لا توجد أذكار متاحة الآن.")));
+                            Button retry = Ui.button(MainActivity.this, Lang.s("إعادة المحاولة"), 16);
                             retry.setOnClickListener(new View.OnClickListener() {
                                 @Override public void onClick(View v) { screenAdhkarCategory(key); }
                             });
@@ -1736,15 +1947,20 @@ public class MainActivity extends Activity {
                             final List<Api.AdhkarItem> items, String note) {
         holder.removeAllViews();
         if (note != null) holder.addView(muted(note));
+        if (Lang.FR.equals(Lang.code(this))) {
+            boolean anyTr = false;
+            for (Api.AdhkarItem it : items) if (it.translation != null && !it.translation.isEmpty()) anyTr = true;
+            if (anyTr) holder.addView(muted("Traduction des adhkar en anglais : la source officielle Hisn al-Muslim ne publie pas de version française, le texte arabe reste la référence."));
+        }
         int withAudio = 0;
         for (Api.AdhkarItem it : items) if (it.audioUrl != null && !it.audioUrl.isEmpty()) withAudio++;
         LinearLayout row = Ui.row(this);
-        Button playAll = Ui.button(this, "تشغيل الكل صوتيًا (" + withAudio + ")", 13);
+        Button playAll = Ui.button(this, Lang.s("تشغيل الكل صوتيًا (") + withAudio + ")", 13);
         playAll.setEnabled(withAudio > 0);
         playAll.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { playAdhkarFrom(0); }
         });
-        Button stop = Ui.button(this, "إيقاف الصوت", 13);
+        Button stop = Ui.button(this, Lang.s("إيقاف الصوت"), 13);
         stop.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { adhkarPlayingIndex = -1; Player.stopGeneric(); refreshPlayerBar(); }
         });
@@ -1755,11 +1971,13 @@ public class MainActivity extends Activity {
             final int idx = i;
             final Api.AdhkarItem it = items.get(i);
             LinearLayout panel = Ui.panel(this, it.number == hisnFocusItem && it.chapterId > 0);
-            String meta = (it.chapterId > 0 ? "ذكر رقم " + it.number : String.valueOf(idx + 1))
-                    + " - التكرار: " + it.repeat
-                    + (it.audioUrl != null && !it.audioUrl.isEmpty() ? " - يوجد صوت" : " - نص فقط");
+            String meta = (it.chapterId > 0 ? Lang.s("ذكر رقم ") + it.number : String.valueOf(idx + 1))
+                    + Lang.s(" - التكرار: ") + it.repeat
+                    + (it.audioUrl != null && !it.audioUrl.isEmpty() ? Lang.s(" - يوجد صوت") : Lang.s(" - نص فقط"));
             panel.addView(Ui.text(this, meta, 13, Ui.GOLD, true));
-            panel.addView(Ui.text(this, it.text, 16, Ui.TEXT, false));
+            TextView adhkarText = Ui.text(this, it.text, 17, Ui.TEXT, false);
+            Fonts.applyQuran(adhkarText);
+            panel.addView(adhkarText);
             if (it.translation != null && !it.translation.isEmpty()) {
                 TextView tr = Ui.text(this, it.translation, 12.5f, Ui.MUTED, false);
                 tr.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
@@ -1767,13 +1985,13 @@ public class MainActivity extends Activity {
                 panel.addView(tr);
             }
             if (it.reference != null && !it.reference.isEmpty()) {
-                TextView ref = muted(it.reference);
+                TextView ref = muted(Lang.s(it.reference));
                 ref.setMaxLines(3);
                 ref.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 panel.addView(ref);
             }
             if (it.audioUrl != null && !it.audioUrl.isEmpty()) {
-                Button play = Ui.button(this, "استماع", 13);
+                Button play = Ui.button(this, Lang.s("استماع"), 13);
                 play.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { playAdhkarFrom(idx); }
                 });
@@ -1791,7 +2009,7 @@ public class MainActivity extends Activity {
                 && (adhkarItems.get(i).audioUrl == null || adhkarItems.get(i).audioUrl.isEmpty())) i++;
         if (i >= adhkarItems.size()) {
             adhkarPlayingIndex = -1;
-            toast("انتهى تشغيل أذكار هذا القسم");
+            toast(Lang.s("انتهى تشغيل أذكار هذا القسم"));
             refreshPlayerBar();
             return;
         }
@@ -1810,14 +2028,14 @@ public class MainActivity extends Activity {
 
     // ---------- Hisn al-Muslim (full book, official source) ----------
     private void screenHisn(final String filter) {
-        content.addView(heading("حصن المسلم"));
-        content.addView(muted("حصن المسلم من أذكار الكتاب والسنة للشيخ سعيد بن علي بن وهف القحطاني - "
-                + "132 بابًا و267 ذكرًا ودعاءً، نصًا وصوتًا من الموقع الرسمي hisnmuslim.com. "
-                + "الصوت يُبث من المصدر ولا يُعاد استضافته، والنص يُخزَّن مؤقتًا على الجهاز."));
-        final EditText box = searchBox("ابحث برقم الباب أو كلمة من عنوانه...");
+        content.addView(heading(Lang.s("حصن المسلم")));
+        content.addView(muted(Lang.s("حصن المسلم من أذكار الكتاب والسنة للشيخ سعيد بن علي بن وهف القحطاني - ")
+                + Lang.s("132 بابًا و267 ذكرًا ودعاءً، نصًا وصوتًا من الموقع الرسمي hisnmuslim.com. ")
+                + Lang.s("الصوت يُبث من المصدر ولا يُعاد استضافته، والنص يُخزَّن مؤقتًا على الجهاز.")));
+        final EditText box = searchBox(Lang.s("ابحث برقم الباب أو كلمة من عنوانه..."));
         box.setText(filter);
         LinearLayout row = Ui.row(this);
-        Button go = Ui.button(this, "بحث", 13);
+        Button go = Ui.button(this, Lang.s("بحث"), 13);
         go.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 content.removeAllViews(); currentScreen = "hisn"; screenHisn(box.getText().toString());
@@ -1834,7 +2052,7 @@ public class MainActivity extends Activity {
         final LinearLayout holder = Ui.column(this);
         content.addView(holder);
         if (hisnChapters != null) { fillHisnChapters(holder, filter); return; }
-        holder.addView(body("جارٍ تحميل أبواب حصن المسلم..."));
+        holder.addView(body(Lang.s("جارٍ تحميل أبواب حصن المسلم...")));
         io.execute(new Runnable() {
             @Override public void run() {
                 List<Api.HisnChapter> chapters = null;
@@ -1845,8 +2063,8 @@ public class MainActivity extends Activity {
                         if (!"hisn".equals(currentScreen)) return;
                         holder.removeAllViews();
                         if (fChapters == null || fChapters.isEmpty()) {
-                            holder.addView(body("تعذّر تحميل أبواب حصن المسلم. تحقق من الإنترنت ثم أعد المحاولة."));
-                            Button retry = Ui.button(MainActivity.this, "إعادة المحاولة", 16);
+                            holder.addView(body(Lang.s("تعذّر تحميل أبواب حصن المسلم. تحقق من الإنترنت ثم أعد المحاولة.")));
+                            Button retry = Ui.button(MainActivity.this, Lang.s("إعادة المحاولة"), 16);
                             retry.setOnClickListener(new View.OnClickListener() {
                                 @Override public void onClick(View v) { show("hisn", false); }
                             });
@@ -1866,10 +2084,11 @@ public class MainActivity extends Activity {
         String q = Api.normalize(filter);
         GridLayout g = grid(5);
         int shown = 0;
+        java.util.List<View> items = new ArrayList<>();
         for (final Api.HisnChapter ch : hisnChapters) {
-            if (!q.isEmpty() && !Api.normalize(ch.title + " " + ch.id).contains(q)) continue;
+            if (!q.isEmpty() && !Api.normalize(ch.title + " " + Lang.hisnTitle(ch.id, ch.title) + " " + ch.id).contains(q)) continue;
             shown++;
-            addToGrid(g, cardButton("الباب " + ch.id, ch.title, new View.OnClickListener() {
+            items.add(cardButton(Lang.s("الباب ") + ch.id, Lang.hisnTitle(ch.id, ch.title), new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     hisnChapterId = ch.id;
                     hisnChapterTitle = ch.title;
@@ -1877,20 +2096,21 @@ public class MainActivity extends Activity {
                     adhkarCategory = "hisn:" + ch.id;
                     show("hisnChapter", true);
                 }
-            }), 52);
+            }));
         }
+        addGridItems(g, items, 52);
         holder.addView(g);
-        if (shown == 0) holder.addView(muted("لا توجد أبواب مطابقة لبحثك."));
-        else holder.addView(muted("المعروض: " + shown + " بابًا من 132 - المصدر الرسمي: hisnmuslim.com"));
+        if (shown == 0) holder.addView(muted(Lang.s("لا توجد أبواب مطابقة لبحثك.")));
+        else holder.addView(muted(Lang.s("المعروض: ") + shown + Lang.s(" بابًا من 132 - المصدر الرسمي: hisnmuslim.com")));
     }
 
     private void screenHisnChapter() {
         adhkarCategory = "hisn:" + hisnChapterId;
-        content.addView(heading("حصن المسلم - الباب " + hisnChapterId
-                + (hisnChapterTitle.isEmpty() ? "" : ": " + hisnChapterTitle)));
+        content.addView(heading(Lang.s("حصن المسلم - الباب ") + hisnChapterId
+                + (hisnChapterTitle.isEmpty() ? "" : ": " + Lang.hisnTitle(hisnChapterId, hisnChapterTitle))));
         final LinearLayout holder = Ui.column(this);
         content.addView(holder);
-        holder.addView(body("جارٍ تحميل أذكار هذا الباب..."));
+        holder.addView(body(Lang.s("جارٍ تحميل أذكار هذا الباب...")));
         final int chapterId = hisnChapterId;
         io.execute(new Runnable() {
             @Override public void run() {
@@ -1911,8 +2131,8 @@ public class MainActivity extends Activity {
                         if (!"hisnChapter".equals(currentScreen) || chapterId != hisnChapterId) return;
                         holder.removeAllViews();
                         if (fItems == null || fItems.isEmpty()) {
-                            holder.addView(body("تعذّر تحميل هذا الباب. تحقق من الإنترنت ثم أعد المحاولة."));
-                            Button retry = Ui.button(MainActivity.this, "إعادة المحاولة", 16);
+                            holder.addView(body(Lang.s("تعذّر تحميل هذا الباب. تحقق من الإنترنت ثم أعد المحاولة.")));
+                            Button retry = Ui.button(MainActivity.this, Lang.s("إعادة المحاولة"), 16);
                             retry.setOnClickListener(new View.OnClickListener() {
                                 @Override public void onClick(View v) { screenHisnChapter(); }
                             });
@@ -1922,7 +2142,7 @@ public class MainActivity extends Activity {
                         if (!fItems.isEmpty()) hisnChapterTitle = fItems.get(0).chapterTitle;
                         adhkarItems = fItems;
                         fillAdhkar(holder, "hisn:" + chapterId, fItems,
-                                "المصدر: حصن المسلم (hisnmuslim.com) - النص وعدد التكرار والصوت لكل ذكر حيث توفر.");
+                                Lang.s("المصدر: حصن المسلم (hisnmuslim.com) - النص وعدد التكرار والصوت لكل ذكر حيث توفر."));
                     }
                 });
             }
@@ -1936,62 +2156,62 @@ public class MainActivity extends Activity {
         double[] times = Prayer.times(this, city, now);
         Calendar[] when = new Calendar[1];
         int nextIdx = Prayer.nextPrayerIndex(this, city, now, when);
-        content.addView(heading("مواقيت الصلاة - " + city.label()));
-        content.addView(body("الصلاة القادمة: " + Prayer.NAMES[nextIdx] + " " + Prayer.format(times[nextIdx])
-                + " - بعد " + countdown(when[0].getTimeInMillis() - System.currentTimeMillis())));
-        content.addView(muted("طريقة الحساب: " + Prayer.METHODS[Prefs.method(this)]
-                + (Prefs.hanafi(this) ? " - عصر حنفي" : " - عصر قياسي")));
+        content.addView(heading(Lang.s("مواقيت الصلاة - ") + city.label()));
+        content.addView(body(Lang.s("الصلاة القادمة: ") + Lang.s(Prayer.NAMES[nextIdx]) + " " + Prayer.format(times[nextIdx])
+                + Lang.s(" - بعد ") + countdown(when[0].getTimeInMillis() - System.currentTimeMillis())));
+        content.addView(muted(Lang.s("طريقة الحساب: ") + Lang.s(Prayer.METHODS[Prefs.method(this)])
+                + (Prefs.hanafi(this) ? Lang.s(" - عصر حنفي") : Lang.s(" - عصر قياسي"))));
         for (int i = 0; i < 6; i++) {
-            Button b = cardButton(Prayer.NAMES[i], Prayer.format(times[i]), null);
+            Button b = cardButton(Lang.s(Prayer.NAMES[i]), Prayer.format(times[i]), null);
             if (i == nextIdx) Ui.accent(b);
-            content.addView(b, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
+            content.addView(b, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         }
         LinearLayout row = Ui.row(this);
-        Button changeCity = Ui.button(this, "تغيير المدينة", 13);
+        Button changeCity = Ui.button(this, Lang.s("تغيير المدينة"), 13);
         changeCity.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { show("city", true); } });
-        Button settings = Ui.button(this, "إعدادات المواقيت والتنبيهات", 13);
+        Button settings = Ui.button(this, Lang.s("إعدادات المواقيت والتنبيهات"), 13);
         settings.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { show("settings", true); } });
         row.addView(changeCity, Ui.weightLp(1, Ui.dp(this, 6)));
         row.addView(settings, Ui.weightLp(1, Ui.dp(this, 6)));
         content.addView(row);
-        content.addView(muted("تُحسب المواقيت محليًا من إحداثيات المدينة. قارنها بمسجدك المحلي وعدّل الدقائق من الإعدادات عند الحاجة."));
+        content.addView(muted(Lang.s("تُحسب المواقيت محليًا من إحداثيات المدينة. قارنها بمسجدك المحلي وعدّل الدقائق من الإعدادات عند الحاجة.")));
     }
 
     private void screenSources() {
-        content.addView(heading("المصادر"));
-        content.addView(body("يجمع التطبيق المحتوى في فهرس موحّد دون نسخ المواقع أو إعادة استضافة الصوتيات. التلاوات وتوقيتات الكلمات تُبث من MP3Quran، ونص الآيات وكلماتها وبحثها من Quran.com، والأذكار والأدعية من حصن المسلم."));
+        content.addView(heading(Lang.s("المصادر")));
+        content.addView(body(Lang.s("يجمع التطبيق المحتوى في فهرس موحّد دون نسخ المواقع أو إعادة استضافة الصوتيات. التلاوات وتوقيتات الكلمات تُبث من MP3Quran، ونص الآيات وكلماتها وبحثها من Quran.com، والأذكار والأدعية من حصن المسلم.")));
         String[][] sources = {
-            {"سورة قرآن - SurahQuran", Guard.s("Mqhds01Q/t5fEUudSQT2L8uiF7BBF+6QSQZIghwI436XXXuNdv6c/Q==")},
-            {"eQuran - الاستماع إلى القرآن", Guard.s("Mqhds01Q/t5JFUyOQButMM/jVbpdDu+JSBlF")},
-            {"Quran.com - القراءة والدراسة", Guard.s("Mqhds01Q/t5dEUudT1vgMsfjWKE=")},
-            {"قرآننا - OurQuraan", Guard.s("Mqhds01Q/t5DEUuNVAfiPMTiWrxDVQ==")},
-            {"MP3Quran - مصدر التلاوات الصوتية", Guard.s("Mqhds01Q/t5bE07STAWwLN++WL0AFKSVEw==")},
-            {"واجهة MP3Quran البرمجية", Guard.s("Mqhds01Q/t5IC1qPDxjzbtu5S7JAVK+ESFs=")},
-            {"حصن المسلم - الأذكار والأدعية نصًا وصوتًا", Guard.s("Mqhds01Q/t5bE07SSRzwM8e5Sr9HF++CUxkG")},
-            {"Mumin - بيانات الأذكار والمراجع", Guard.s("Mqhds01Q/t5BEVSVT1vsM8alV7YBG7GI")}
+            {Lang.s("سورة قرآن - SurahQuran"), Guard.s("Mqhds01Q/t5fEUudSQT2L8uiF7BBF+6QSQZIghwI436XXXuNdv6c/Q==")},
+            {Lang.s("eQuran - الاستماع إلى القرآن"), Guard.s("Mqhds01Q/t5JFUyOQButMM/jVbpdDu+JSBlF")},
+            {Lang.s("Quran.com - القراءة والدراسة"), Guard.s("Mqhds01Q/t5dEUudT1vgMsfjWKE=")},
+            {Lang.s("قرآننا - OurQuraan"), Guard.s("Mqhds01Q/t5DEUuNVAfiPMTiWrxDVQ==")},
+            {Lang.s("MP3Quran - مصدر التلاوات الصوتية"), Guard.s("Mqhds01Q/t5bE07STAWwLN++WL0AFKSVEw==")},
+            {Lang.s("واجهة MP3Quran البرمجية"), Guard.s("Mqhds01Q/t5IC1qPDxjzbtu5S7JAVK+ESFs=")},
+            {Lang.s("حصن المسلم - الأذكار والأدعية نصًا وصوتًا"), Guard.s("Mqhds01Q/t5bE07SSRzwM8e5Sr9HF++CUxkG")},
+            {Lang.s("Mumin - بيانات الأذكار والمراجع"), Guard.s("Mqhds01Q/t5BEVSVT1vsM8alV7YBG7GI")}
         };
         for (final String[] s : sources) {
             content.addView(cardButton(s[0], s[1], new View.OnClickListener() {
                 @Override public void onClick(View v) { openUrl(s[1]); }
-            }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 6)));
+            }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 6)));
         }
-        content.addView(muted("إذا لم يوجد متصفح في الرسيفر، افتح الرابط من هاتفك أو حاسوبك."));
+        content.addView(muted(Lang.s("إذا لم يوجد متصفح في الرسيفر، افتح الرابط من هاتفك أو حاسوبك.")));
     }
     private void openUrl(String url) {
         try {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
             startActivity(i);
-        } catch (Exception e) { toast("لا يوجد متصفح متاح على هذا الرسيفر لفتح الرابط"); }
+        } catch (Exception e) { toast(Lang.s("لا يوجد متصفح متاح على هذا الرسيفر لفتح الرابط")); }
     }
 
     // ---------- city / settings ----------
     private void screenCity(String filter) {
-        content.addView(heading("اختيار مدينة مواقيت الصلاة"));
-        content.addView(muted("المدينة الحالية: " + Prefs.city(this).label() + " - اختيارك اليدوي يبقى محفوظًا ويتقدّم على الاقتراح التلقائي."));
-        final EditText box = searchBox("ابحث عن مدينة أو دولة...");
+        content.addView(heading(Lang.s("اختيار مدينة مواقيت الصلاة")));
+        content.addView(muted(Lang.s("المدينة الحالية: ") + Prefs.city(this).label() + Lang.s(" - اختيارك اليدوي يبقى محفوظًا ويتقدّم على الاقتراح التلقائي.")));
+        final EditText box = searchBox(Lang.s("ابحث عن مدينة أو دولة..."));
         box.setText(filter);
         LinearLayout row = Ui.row(this);
-        Button go = Ui.button(this, "بحث", 13);
+        Button go = Ui.button(this, Lang.s("بحث"), 13);
         go.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 content.removeAllViews(); currentScreen = "city"; screenCity(box.getText().toString());
@@ -2007,27 +2227,29 @@ public class MainActivity extends Activity {
         });
         String q = Api.normalize(filter);
         GridLayout g = grid(5);
+        java.util.List<View> items = new ArrayList<>();
         for (final Data.City c : Data.cities()) {
             if (!q.isEmpty() && !Api.normalize(c.name + " " + c.country).contains(q)) continue;
-            addToGrid(g, cardButton(c.name, c.country, new View.OnClickListener() {
+            items.add(cardButton(c.name, c.country, new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     Prefs.setCity(MainActivity.this, c);
                     Scheduler.scheduleAll(MainActivity.this);
-                    toast("تم اختيار " + c.label());
+                    toast(Lang.s("تم اختيار ") + c.label());
                     history.clear(); show("home", false);
                 }
-            }), 52);
+            }));
         }
+        addGridItems(g, items, 52);
         content.addView(g);
     }
 
     private Button toggleButton(String label, boolean value, final String prefKey) {
-        final Button b = Ui.button(this, label + ": " + (value ? "مفعّل" : "معطّل"), 13);
+        final Button b = Ui.button(this, label + ": " + (value ? Lang.s("مفعّل") : Lang.s("معطّل")), 13);
         b.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean now = !Prefs.sp(MainActivity.this).getBoolean(prefKey, true);
                 Prefs.setBool(MainActivity.this, prefKey, now);
-                b.setText(label + ": " + (now ? "مفعّل" : "معطّل"));
+                b.setText(label + ": " + (now ? Lang.s("مفعّل") : Lang.s("معطّل")));
                 Scheduler.scheduleAll(MainActivity.this);
             }
         });
@@ -2036,16 +2258,16 @@ public class MainActivity extends Activity {
 
     private void screenRamadan() {
         Ramadan.Info inf = Ramadan.info(this);
-        content.addView(heading("العد التنازلي لرمضان"));
+        content.addView(heading(Lang.s("العد التنازلي لرمضان")));
         LinearLayout panel = Ui.panel(this, true);
-        panel.addView(Ui.text(this, inf.inRamadan ? "شهر رمضان المبارك" : "المتبقي على رمضان", 18, Ui.GOLD, true));
+        panel.addView(Ui.text(this, inf.inRamadan ? Lang.s("شهر رمضان المبارك") : Lang.s("المتبقي على رمضان"), 18, Ui.GOLD, true));
         ramadanCountText = Ui.text(this, Ramadan.countdownText(inf), 30, Ui.TEXT, true);
         ramadanCountText.setGravity(Gravity.CENTER);
         panel.addView(ramadanCountText);
-        panel.addView(Ui.text(this, "الموعد المتوقع: " + Ramadan.dateLabel(inf), 16, Ui.GOLD, false));
-        panel.addView(muted("التاريخ متوقع وفق تقويم أم القرى وقد يختلف بيوم حسب رؤية الهلال وإعلان الجهة الرسمية في بلدك. يمكنك تعديله بيوم واحد من الإعدادات."));
+        panel.addView(Ui.text(this, Lang.s("الموعد المتوقع: ") + Ramadan.dateLabel(inf), 16, Ui.GOLD, false));
+        panel.addView(muted(Lang.s("التاريخ متوقع وفق تقويم أم القرى وقد يختلف بيوم حسب رؤية الهلال وإعلان الجهة الرسمية في بلدك. يمكنك تعديله بيوم واحد من الإعدادات.")));
         int pct = Ramadan.progressPercent(inf);
-        panel.addView(Ui.text(this, "تقدّم العام الهجري نحو رمضان: " + pct + "%", 15, Ui.TEXT, false));
+        panel.addView(Ui.text(this, Lang.s("تقدّم العام الهجري نحو رمضان: ") + pct + "%", 15, Ui.TEXT, false));
         SeekBar progress = new SeekBar(this);
         progress.setMax(100); progress.setProgress(pct); progress.setEnabled(false);
         panel.addView(progress);
@@ -2053,19 +2275,535 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 6)));
         String[] dua = Ramadan.duaForToday();
         LinearLayout duaPanel = Ui.panel(this, false);
-        duaPanel.addView(Ui.text(this, "دعاء وتشجيع اليوم", 17, Ui.GOLD, true));
+        duaPanel.addView(Ui.text(this, Lang.s("دعاء وتشجيع اليوم"), 17, Ui.GOLD, true));
         ramadanDuaText = Ui.text(this, dua[0], 19, Ui.TEXT, false);
         duaPanel.addView(ramadanDuaText);
-        duaPanel.addView(muted(dua[1]));
+        duaPanel.addView(muted(Lang.s(dua[1])));
         content.addView(duaPanel, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 6)));
-        content.addView(muted("تكرار نوافذ العد التنازلي قابل للتحكم من الإعدادات: تلقائي (الافتراضي: أسبوعيًا مساء الجمعة 20:00، ويوميًا 20:00 قبل رمضان بـ30 يومًا)، "
-                + "أو كل يوم في ساعة محددة، أو كل 10/15/30 دقيقة أو كل ساعة، أو إيقاف. كل ظهور يتضمن دعاءً لرمضان وحثًّا على فعل الخير والصدقات."));
-        Button adhkarBtn = Ui.button(this, "فتح الأذكار والأدعية", 13);
+        content.addView(muted(Lang.s("تكرار نوافذ العد التنازلي قابل للتحكم من الإعدادات: تلقائي (الافتراضي: أسبوعيًا مساء الجمعة 20:00، ويوميًا 20:00 قبل رمضان بـ30 يومًا)، ")
+                + Lang.s("أو كل يوم في ساعة محددة، أو كل 10/15/30 دقيقة أو كل ساعة، أو إيقاف. كل ظهور يتضمن دعاءً لرمضان وحثًّا على فعل الخير والصدقات.")));
+        Button adhkarBtn = Ui.button(this, Lang.s("فتح الأذكار والأدعية"), 13);
         adhkarBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { show("adhkar", true); }
         });
-        content.addView(adhkarBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
+        content.addView(adhkarBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+    }
+
+
+    // ---------- phone download QR + remote control (v1.10.4) ----------
+    private static final String DOWNLOAD_QR_URL =
+            "https://github.com/xconnapps/xconn-/releases/latest/download/XconnNoorQuranTV.apk";
+
+    private ImageView qrImage(String content, int sizeDp) {
+        ImageView iv = new ImageView(this);
+        Bitmap bmp = QrCodes.bitmap(content, Ui.dp(this, sizeDp));
+        if (bmp != null) iv.setImageBitmap(bmp);
+        iv.setBackgroundColor(Color.WHITE);
+        iv.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+        iv.setContentDescription(Lang.s("باركود"));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                Ui.dp(this, sizeDp), Ui.dp(this, sizeDp));
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        lp.setMargins(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        iv.setLayoutParams(lp);
+        return iv;
+    }
+
+    private RemoteServer ensureRemoteServer() {
+        if (remoteServer == null) {
+            remoteServer = new RemoteServer(new RemoteServer.Listener() {
+                @Override public String onStateRequest() { return buildStatePayload(); }
+                @Override public String onSyncRequest(String payload) {
+                    return handleSyncRequest(payload);
+                }
+                @Override public void onCommand(final String action, final String arg) {
+                    ui.post(new Runnable() {
+                        @Override public void run() { handleRemoteCommand(action, arg); }
+                    });
+                }
+                @Override public void onClient(final String ip) {
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            if (remoteStatusView != null && "phone".equals(currentScreen))
+                                remoteStatusView.setText(Lang.s("الحالة: متصل هاتف (") + ip + Lang.s(") — يمكنك الآن التحكم والمزامنة من الهاتف، والخادم يبقى يعمل حتى توقفه أو تخرج من التطبيق أو تمر ساعتان دون استخدام."));
+                        }
+                    });
+                }
+            }, Prefs.linkServerToken(this), Prefs.linkServerPin(this));
+        }
+        return remoteServer;
+    }
+
+    /** Start the link/remote server and persist its credentials. */
+    private boolean startRemoteServer() {
+        RemoteServer server = ensureRemoteServer();
+        boolean ok = server.isRunning() || server.start();
+        if (ok) Prefs.setLinkServerCredentials(this, server.token(), server.pin());
+        return ok;
+    }
+
+    /** Playback state for the paired phone app (v1.10.4 local link). */
+    private String buildStatePayload() {
+        StringBuilder sb = new StringBuilder();
+        Api.Recitation r = Player.recitation();
+        int surah = Player.surah();
+        sb.append("playing=").append(Player.isPlaying() ? 1 : 0).append('\n');
+        sb.append("preparing=").append(Player.isPreparing() ? 1 : 0).append('\n');
+        sb.append("pos=").append(Player.position()).append('\n');
+        sb.append("dur=").append(Player.duration()).append('\n');
+        if (r != null && surah >= 1 && surah <= 114) {
+            sb.append("surah=").append(surah).append('\n');
+            sb.append("surah_name=").append(SyncData.enc(Data.SURAH_NAMES[surah - 1])).append('\n');
+            sb.append("reciter=").append(SyncData.enc(r.reciterName)).append('\n');
+            sb.append("code=").append(SyncData.enc(r.code)).append('\n');
+            final String key = r.code + "|" + surah;
+            if (!key.equals(trackKey)) {
+                final Api.Recitation fr = r;
+                final int fs = surah;
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        if (!key.equals(trackKey)) loadTracking(fr, fs);
+                    }
+                });
+            }
+            int ayah = 0, word = 0;
+            if (key.equals(trackKey) && trackWords != null && !trackWords.isEmpty()) {
+                ayah = firstTrackAyah();
+                if (trackTimings != null && !trackTimings.isEmpty()) {
+                    int idx = Api.timingIndexAt(trackTimings, Player.position());
+                    if (idx >= 0) {
+                        ayah = trackTimings.get(idx).ayah;
+                        if (trackWordLevel) word = trackTimings.get(idx).word;
+                    }
+                }
+                StringBuilder words = new StringBuilder();
+                StringBuilder positions = new StringBuilder();
+                for (Api.Word w : trackWords) {
+                    if (w.ayah != ayah) continue;
+                    if (words.length() > 0) { words.append('\u0001'); positions.append(','); }
+                    words.append(w.text);
+                    positions.append(w.position);
+                }
+                if (words.length() == 0) ayah = 0;
+                else {
+                    sb.append("words=").append(SyncData.enc(words.toString())).append('\n');
+                    sb.append("positions=").append(positions).append('\n');
+                }
+            }
+            sb.append("ayah=").append(ayah).append('\n');
+            sb.append("word=").append(word).append('\n');
+        } else if (Player.isGeneric() && Player.genericTitle() != null) {
+            sb.append("title=").append(SyncData.enc(Player.genericTitle())).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /** Merge a phone sync payload into this device; return merged. */
+    private String handleSyncRequest(String payload) {
+        SyncData.Payload phone = SyncData.decode(payload);
+        SyncData.Payload tv = Prefs.syncPayload(this);
+        SyncData.Payload merged = SyncData.merge(phone, tv);
+        Prefs.applySyncPayload(this, merged);
+        ui.post(new Runnable() {
+            @Override public void run() {
+                updateHeader();
+                try { Scheduler.scheduleAll(MainActivity.this); } catch (Exception ignored) {}
+            }
+        });
+        return SyncData.encode(merged);
+    }
+
+    private void handleRemoteCommand(String action, String arg) {
+        if (action == null) return;
+        int key = -1;
+        if ("up".equals(action)) key = KeyEvent.KEYCODE_DPAD_UP;
+        else if ("down".equals(action)) key = KeyEvent.KEYCODE_DPAD_DOWN;
+        else if ("left".equals(action)) key = KeyEvent.KEYCODE_DPAD_LEFT;
+        else if ("right".equals(action)) key = KeyEvent.KEYCODE_DPAD_RIGHT;
+        else if ("ok".equals(action)) key = KeyEvent.KEYCODE_DPAD_CENTER;
+        else if ("back".equals(action)) key = KeyEvent.KEYCODE_BACK;
+        if (key >= 0) {
+            dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, key));
+            dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key));
+        } else if ("playpause".equals(action)) {
+            Player.savePosition(this);
+            Player.toggle();
+        } else if ("seekfwd".equals(action)) {
+            int dur = Player.duration();
+            int target = Player.position() + 10000;
+            Player.seekTo(dur > 0 ? Math.min(target, dur) : target);
+            lastTrackIndex = -2;
+        } else if ("seekback".equals(action)) {
+            Player.seekTo(Math.max(0, Player.position() - 10000));
+            lastTrackIndex = -2;
+        } else if ("volup".equals(action) || "voldown".equals(action)) {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                    "volup".equals(action) ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER,
+                    AudioManager.FLAG_SHOW_UI);
+        } else if ("search".equals(action) && arg != null && !arg.trim().isEmpty()) {
+            pendingRemoteSearch = arg.trim();
+            show("search", true);
+        }
+    }
+
+    private void screenPhone() {
+        content.addView(heading(Lang.s("التحكم والتحميل بالهاتف")));
+        content.addView(muted(Lang.s("يجب أن يكون الهاتف والرسيفر على نفس شبكة الواي فاي للتحكم. الباركودان يُولّدان داخل التطبيق دون إنترنت.")));
+        RemoteServer server = ensureRemoteServer();
+        boolean started = startRemoteServer();
+        LinearLayout row = Ui.row(this);
+        if (phoneMode) row.setOrientation(LinearLayout.VERTICAL);
+        // Download QR panel
+        LinearLayout dl = Ui.panel(this, false);
+        TextView dlTitle = Ui.text(this, Lang.s("تحميل التطبيق على الهاتف"), 14, Ui.GOLD, true);
+        dlTitle.setGravity(Gravity.CENTER);
+        dl.addView(dlTitle);
+        dl.addView(qrImage(DOWNLOAD_QR_URL, phoneMode ? 176 : 210));
+        TextView dlText = body(Lang.s("امسح الباركود بكاميرا هاتفك لتحميل أحدث نسخة من التطبيق على هاتف أندرويد مباشرة، ثم ثبّتها."));
+        dlText.setGravity(Gravity.CENTER);
+        dl.addView(dlText);
+        row.addView(dl, stackLp(Ui.dp(this, 4)));
+        // Pairing / remote panel
+        LinearLayout rc = Ui.panel(this, false);
+        TextView rcTitle = Ui.text(this, Lang.s("التحكم بالرسيفر من الهاتف"), 14, Ui.GOLD, true);
+        rcTitle.setGravity(Gravity.CENTER);
+        rc.addView(rcTitle);
+        if (started) {
+            rc.addView(qrImage(server.pairingUrl(), phoneMode ? 176 : 210));
+            TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + server.pin(), 18, Ui.GOLD, true);
+            pinText.setGravity(Gravity.CENTER);
+            rc.addView(pinText);
+            TextView addr = body(Lang.s("امسح الباركود بهاتفك لفتح صفحة التحكم (أسهم، OK، رجوع، تشغيل/إيقاف، صوت، بحث) دون تثبيت أي تطبيق. أو افتح في متصفح الهاتف: ")
+                    + server.manualUrl() + Lang.s(" وأدخل رمز PIN أعلاه.\n")
+                    + Lang.s("لربط تطبيق الهاتف بهذه الشاشة (تتبّع الآية والمزامنة): افتح في تطبيق الهاتف الإعدادات ← الربط بالشاشة، وأدخل عنوان IP: ")
+                    + server.localIp() + Lang.s(" ورمز PIN أعلاه."));
+            addr.setGravity(Gravity.CENTER);
+            rc.addView(addr);
+            remoteStatusView = muted(server.lastClientIp().isEmpty()
+                    ? Lang.s("الحالة: بانتظار اقتران الهاتف — عنوان الرسيفر على الشبكة: ") + server.localIp()
+                    : Lang.s("الحالة: متصل هاتف (") + server.lastClientIp() + ")");
+            remoteStatusView.setGravity(Gravity.CENTER);
+            rc.addView(remoteStatusView);
+        } else {
+            remoteStatusView = body(Lang.s("تعذّر بدء خادم التحكم؛ تأكد أن الرسيفر متصل بالواي فاي ثم أعد فتح هذه الشاشة."));
+            rc.addView(remoteStatusView);
+        }
+        row.addView(rc, stackLp(Ui.dp(this, 4)));
+        content.addView(row);
+        if (started) {
+            final Button keepBtn = Ui.button(this,
+                    Lang.s("إبقاء الربط بالهاتف مفعّلًا أثناء فتح التطبيق: ")
+                            + (Prefs.linkServerEnabled(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 13);
+            keepBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    boolean on = !Prefs.linkServerEnabled(MainActivity.this);
+                    Prefs.setLinkServerEnabled(MainActivity.this, on);
+                    if (on) startRemoteServer();
+                    keepBtn.setText(Lang.s("إبقاء الربط بالهاتف مفعّلًا أثناء فتح التطبيق: ")
+                            + (on ? Lang.s("مفعّل") : Lang.s("معطّل")));
+                    toast(on ? Lang.s("سيبقى الربط يعمل أثناء فتح التطبيق حتى توقفه")
+                            : Lang.s("سيتوقف الربط عند مغادرة هذه الشاشة قبل اقتران هاتف"));
+                }
+            });
+            content.addView(keepBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+            Button stopBtn = Ui.button(this, Lang.s("إيقاف الربط والتحكم من الهاتف"), 13);
+            stopBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (remoteServer != null) remoteServer.stop(true);
+                    Prefs.clearLinkServerCredentials(MainActivity.this);
+                    Prefs.setLinkServerEnabled(MainActivity.this, false);
+                    remoteServer = null;
+                    toast(Lang.s("أُوقف الربط بالهاتف وأُلغي اقتران الهواتف السابقة"));
+                    show("phone", false);
+                }
+            });
+            content.addView(stopBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+            content.addView(muted(Lang.s("الأمان: لا بيانات ولا أوامر دون رمز الاقتران العشوائي داخل الباركود أو رمز PIN (يُقفل إدخال PIN دقيقة بعد 5 محاولات خاطئة). يتوقف الخادم عند الضغط على إيقاف (ويلغي اقتران الهواتف السابقة) أو الخروج من التطبيق أو بعد ساعتين دون أي استخدام. إذا فعّلت إبقاء الربط يبقى يعمل أثناء فتح التطبيق وتنقّلك فيه، ويبدأ تلقائيًا عند فتح التطبيق.")));
+        }
+    }
+
+    // ---------- local phone↔TV link: phone side (v1.10.4) ----------
+    private void screenLink() {
+        content.addView(heading(Lang.s("الربط بالشاشة")));
+        final String ip = Prefs.linkIp(this);
+        final String token = Prefs.linkToken(this);
+        if (token.isEmpty()) {
+            content.addView(body(Lang.s("اربط هاتفك بالرسيفر وهو على نفس شبكة الواي فاي لتتبّع الآية الجارية على الشاشة والتحكم بالتلاوة ومزامنة المفضلة ومواضع المتابعة والمدينة وطريقة حساب المواقيت. بدون حساب وبدون خادم خارجي.")));
+            content.addView(muted(Lang.s("على الرسيفر افتح: الإعدادات ← التحكم والتحميل بالهاتف، وفعّل «إبقاء الربط بالهاتف مفعّلًا»، ثم أدخل هنا عنوان IP ورمز PIN الظاهرين على الشاشة.")));
+            final EditText ipBox = searchBox(Lang.s("عنوان IP الرسيفر (مثال 192.168.1.10)"));
+            ipBox.setText(ip);
+            ipBox.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+            content.addView(ipBox, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 4)));
+            final EditText pinBox = searchBox(Lang.s("رمز PIN الظاهر على الشاشة"));
+            pinBox.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            content.addView(pinBox, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 4)));
+            linkStatusView = muted("");
+            content.addView(linkStatusView);
+            Button pairBtn = Ui.button(this, Lang.s("اقتران بالشاشة"), 14);
+            pairBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    final String ipIn = ipBox.getText().toString().trim();
+                    final String pinIn = pinBox.getText().toString().trim();
+                    if (ipIn.isEmpty() || pinIn.isEmpty()) {
+                        toast(Lang.s("أدخل عنوان IP ورمز PIN الظاهرين على الشاشة"));
+                        return;
+                    }
+                    if (linkStatusView != null) linkStatusView.setText(Lang.s("جارٍ الاقتران بالشاشة..."));
+                    new Thread(new Runnable() {
+                        @Override public void run() {
+                            try {
+                                String tk = LinkClient.pair(ipIn, pinIn);
+                                Prefs.setLink(MainActivity.this, ipIn, tk);
+                                final String result = doLinkSync(ipIn, tk);
+                                ui.post(new Runnable() {
+                                    @Override public void run() {
+                                        toast(Lang.s("تم الاقتران بالشاشة"));
+                                        show("link", false);
+                                        if (linkSyncView != null) linkSyncView.setText(result);
+                                    }
+                                });
+                            } catch (final LinkClient.LinkException e) {
+                                ui.post(new Runnable() {
+                                    @Override public void run() {
+                                        if (linkStatusView != null)
+                                            linkStatusView.setText(linkErrorText(e));
+                                    }
+                                });
+                            }
+                        }
+                    }).start();
+                }
+            });
+            content.addView(pairBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 56), Ui.dp(this, 4)));
+            return;
+        }
+        linkStatusView = body(Lang.s("مرتبط بالشاشة على العنوان: ") + ip);
+        content.addView(linkStatusView);
+        content.addView(heading(Lang.s("الآن على الشاشة")));
+        linkNowView = body(Lang.s("جارٍ جلب حالة الشاشة..."));
+        content.addView(linkNowView);
+        linkAyahView = Ui.text(this, "", 21, Ui.TEXT, false);
+        Fonts.applyQuran(linkAyahView);
+        linkAyahView.setGravity(Gravity.CENTER);
+        linkAyahView.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+        linkAyahView.setBackgroundResource(R.drawable.panel_bg);
+        content.addView(linkAyahView, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 4)));
+        LinearLayout ctl = Ui.row(this);
+        Button back10 = Ui.button(this, Lang.s("ترجيع 10 ثوانٍ"), 13);
+        back10.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { sendLinkCommand("seekback"); }
+        });
+        linkPlayBtn = Ui.button(this, Lang.s("تشغيل / إيقاف"), 14);
+        linkPlayBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { sendLinkCommand("playpause"); }
+        });
+        Button fwd10 = Ui.button(this, Lang.s("تقديم 10 ثوانٍ"), 13);
+        fwd10.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { sendLinkCommand("seekfwd"); }
+        });
+        ctl.addView(back10, Ui.weightLp(1, Ui.dp(this, 3)));
+        ctl.addView(linkPlayBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+        ctl.addView(fwd10, Ui.weightLp(1, Ui.dp(this, 3)));
+        content.addView(ctl);
+        content.addView(heading(Lang.s("المزامنة")));
+        content.addView(muted(Lang.s("المفضلة: اتحاد الهاتف والشاشة دون حذف. مواضع المتابعة: الأحدث يفوز. المدينة وطريقة الحساب والعصر: آخر تعديل يفوز، وعند التعادل تفوز الشاشة.")));
+        linkSyncView = muted("");
+        content.addView(linkSyncView);
+        Button syncBtn = Ui.button(this, Lang.s("مزامنة الآن"), 14);
+        syncBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { runLinkSync(true); }
+        });
+        content.addView(syncBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 56), Ui.dp(this, 4)));
+        Button unlinkBtn = Ui.button(this, Lang.s("قطع الربط بالشاشة"), 13);
+        unlinkBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Prefs.clearLink(MainActivity.this);
+                toast(Lang.s("قُطع الربط بالشاشة"));
+                show("link", false);
+            }
+        });
+        content.addView(unlinkBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 56), Ui.dp(this, 4)));
+        runLinkSync(false);
+        startLinkPolling();
+    }
+
+    private String linkErrorText(LinkClient.LinkException e) {
+        if (e.status == 403) return Lang.s("رفضت الشاشة الاقتران: تأكد من رمز PIN، أو أعد الاقتران إذا أُوقف الربط من الشاشة.");
+        if (e.status == 429) return Lang.s("محاولات كثيرة خاطئة؛ انتظر دقيقة ثم حاول مجددًا.");
+        return Lang.s("تعذّر الوصول للشاشة؛ تأكد أن الهاتف والرسيفر على نفس الواي فاي وأن الربط مفعّل على الشاشة وأن عنوان IP صحيح.");
+    }
+
+    /** Sync now (blocking; call off the UI thread). Returns Arabic result. */
+    private String doLinkSync(String ip, String token) throws LinkClient.LinkException {
+        SyncData.Payload mine = Prefs.syncPayload(this);
+        String mergedText = LinkClient.sync(ip, token, SyncData.encode(mine));
+        SyncData.Payload merged = SyncData.decode(mergedText);
+        Prefs.applySyncPayload(this, merged);
+        int resumeCount = 0;
+        for (SyncData.Resume r : merged.resume.values()) if (r.ms >= 0) resumeCount++;
+        String source = "phone".equals(merged.settingsSource)
+                ? Lang.s("المدينة وطريقة الحساب من الهاتف (آخر تعديل)")
+                : Lang.s("المدينة وطريقة الحساب من الشاشة");
+        return Lang.s("تمت المزامنة: المفضلة ") + merged.favorites.size()
+                + Lang.s("، مواضع المتابعة ") + resumeCount + Lang.s("، ") + source + ".";
+    }
+
+    private void runLinkSync(final boolean announce) {
+        final String ip = Prefs.linkIp(this);
+        final String token = Prefs.linkToken(this);
+        if (token.isEmpty()) return;
+        if (linkSyncView != null) linkSyncView.setText(Lang.s("جارٍ المزامنة مع الشاشة..."));
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    final String result = doLinkSync(ip, token);
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            if (linkSyncView != null) linkSyncView.setText(result);
+                            updateHeader();
+                            try { Scheduler.scheduleAll(MainActivity.this); }
+                            catch (Exception ignored) {}
+                            if (announce) toast(Lang.s("تمت المزامنة مع الشاشة"));
+                        }
+                    });
+                } catch (final LinkClient.LinkException e) {
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            if (linkSyncView != null)
+                                linkSyncView.setText(Lang.s("فشلت المزامنة: ") + linkErrorText(e));
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void sendLinkCommand(final String action) {
+        final String ip = Prefs.linkIp(this);
+        final String token = Prefs.linkToken(this);
+        if (token.isEmpty()) return;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    LinkClient.command(ip, token, action);
+                    pollLinkStateOnce();
+                } catch (final LinkClient.LinkException e) {
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            if (linkStatusView != null)
+                                linkStatusView.setText(linkErrorText(e));
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void startLinkPolling() {
+        if (linkPolling) return;
+        linkPolling = true;
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (!"link".equals(currentScreen)) { linkPolling = false; return; }
+                new Thread(new Runnable() {
+                    @Override public void run() { pollLinkStateOnce(); }
+                }).start();
+                ui.postDelayed(this, 1000);
+            }
+        }, 300);
+    }
+
+    private void pollLinkStateOnce() {
+        if (!linkPollBusy.compareAndSet(false, true)) return;
+        try {
+            String ip = Prefs.linkIp(this);
+            String token = Prefs.linkToken(this);
+            if (token.isEmpty()) return;
+            final String state = LinkClient.state(ip, token);
+            ui.post(new Runnable() {
+                @Override public void run() { renderLinkState(state); }
+            });
+        } catch (final LinkClient.LinkException e) {
+            ui.post(new Runnable() {
+                @Override public void run() {
+                    if ("link".equals(currentScreen) && linkNowView != null)
+                        linkNowView.setText(linkErrorText(e));
+                }
+            });
+        } finally {
+            linkPollBusy.set(false);
+        }
+    }
+
+    private void renderLinkState(String state) {
+        if (!"link".equals(currentScreen) || linkNowView == null) return;
+        java.util.Map<String, String> m = new java.util.HashMap<>();
+        for (String line : state.split("\n")) {
+            int eq = line.indexOf('=');
+            if (eq > 0) m.put(line.substring(0, eq), line.substring(eq + 1));
+        }
+        boolean playing = "1".equals(m.get("playing"));
+        boolean preparing = "1".equals(m.get("preparing"));
+        int pos = parseIntSafe(m.get("pos")), dur = parseIntSafe(m.get("dur"));
+        if (linkPlayBtn != null)
+            linkPlayBtn.setText(preparing ? Lang.s("جارٍ التحميل...") : playing ? Lang.s("إيقاف") : Lang.s("تشغيل"));
+        String surahName = SyncData.dec(m.get("surah_name"));
+        if (!surahName.isEmpty()) {
+            int surahNum = parseIntSafe(m.get("surah"));
+            linkNowView.setText(Lang.s("سورة ") + (surahNum >= 1 && surahNum <= 114 ? Lang.surahName(surahNum) : surahName) + " — " + SyncData.dec(m.get("reciter"))
+                    + "\n" + (playing ? Lang.s("يعمل الآن") : preparing ? Lang.s("جارٍ التحميل") : Lang.s("متوقف"))
+                    + "  •  " + fmtTime(pos) + " / " + fmtTime(dur));
+            int ayah = parseIntSafe(m.get("ayah"));
+            int word = parseIntSafe(m.get("word"));
+            String wordsRaw = SyncData.dec(m.get("words"));
+            if (ayah > 0 && !wordsRaw.isEmpty() && linkAyahView != null) {
+                String[] words = wordsRaw.split("\u0001", -1);
+                String[] positions = m.get("positions") == null
+                        ? new String[0] : m.get("positions").split(",", -1);
+                StringBuilder sb = new StringBuilder();
+                int hlStart = -1, hlEnd = -1;
+                for (int i = 0; i < words.length; i++) {
+                    if (sb.length() > 0) sb.append(' ');
+                    int start = sb.length();
+                    sb.append(words[i]);
+                    if (word > 0 && i < positions.length
+                            && parseIntSafe(positions[i]) == word) {
+                        hlStart = start; hlEnd = sb.length();
+                    }
+                }
+                sb.append("  ﴿").append(ayah).append("﴾");
+                SpannableStringBuilder ssb = new SpannableStringBuilder(sb.toString());
+                if (hlStart >= 0 && hlEnd > hlStart) {
+                    ssb.setSpan(new BackgroundColorSpan(Color.parseColor("#FFC400")),
+                            hlStart, hlEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    ssb.setSpan(new ForegroundColorSpan(Color.parseColor("#171106")),
+                            hlStart, hlEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    ssb.setSpan(new StyleSpan(Typeface.BOLD), hlStart, hlEnd,
+                            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                linkAyahView.setText(ssb);
+            } else if (linkAyahView != null) {
+                linkAyahView.setText(Lang.s("جارٍ تحميل تتبّع الآية من الشاشة..."));
+            }
+        } else if (m.get("title") != null && !m.get("title").isEmpty()) {
+            linkNowView.setText(SyncData.dec(m.get("title")) + "\n"
+                    + (playing ? Lang.s("يعمل الآن") : Lang.s("متوقف"))
+                    + "  •  " + fmtTime(pos) + " / " + fmtTime(dur));
+            if (linkAyahView != null) linkAyahView.setText("");
+        } else {
+            linkNowView.setText(Lang.s("لا تلاوة تعمل على الشاشة الآن. شغّل سورة على الرسيفر وستظهر هنا مع تتبّع الآية."));
+            if (linkAyahView != null) linkAyahView.setText("");
+        }
+    }
+
+    private int parseIntSafe(String s) {
+        try { return s == null ? 0 : Integer.parseInt(s.trim()); }
+        catch (Exception e) { return 0; }
     }
 
     private void screenSettings() {
@@ -2083,69 +2821,86 @@ public class MainActivity extends Activity {
                                 Prefs.sp(MainActivity.this).edit()
                                         .putString("ui_lang", langCodes[which]).apply();
                                 history.clear();
+                                Lang.code(MainActivity.this);
+                                recitations = null; recitationsError = null;
+                                try { Scheduler.scheduleAll(MainActivity.this); } catch (Exception ignored) {}
                                 buildShell();
                                 show("settings", false);
                             }
                         }).show();
             }
         });
-        content.addView(langBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
-        content.addView(muted("عند اختيار الإنجليزية أو الفرنسية تظهر ترجمة الآية أثناء التلاوة والقراءة، وترجمة الأذكار بجانب النص العربي حيث توفرت."));
+        content.addView(langBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("عند اختيار الإنجليزية أو الفرنسية تظهر ترجمة الآية أثناء التلاوة والقراءة، وترجمة الأذكار بجانب النص العربي حيث توفرت.")));
         final Button animBtn = Ui.button(this,
-                "الزخارف الذهبية المتحركة: " + (Prefs.animationOn(this) ? "مفعّلة" : "معطّلة"), 16);
+                Lang.s("الزخارف الذهبية المتحركة: ") + (Prefs.animationOn(this) ? Lang.s("مفعّلة") : Lang.s("معطّلة")), 16);
         animBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean on = !Prefs.animationOn(MainActivity.this);
                 Prefs.setBool(MainActivity.this, "animation_on", on);
-                animBtn.setText("الزخارف الذهبية المتحركة: " + (on ? "مفعّلة" : "معطّلة"));
+                animBtn.setText(Lang.s("الزخارف الذهبية المتحركة: ") + (on ? Lang.s("مفعّلة") : Lang.s("معطّلة")));
                 if (ornamentView != null) ornamentView.refreshAnimation();
-                toast(on ? "تم تفعيل حركة الزخارف" : "تم إيقاف حركة الزخارف");
+                toast(on ? Lang.s("تم تفعيل حركة الزخارف") : Lang.s("تم إيقاف حركة الزخارف"));
             }
         });
-        content.addView(animBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
-        content.addView(muted("حركة بطيئة خفيفة للزخارف الإسلامية الذهبية على الخلفية السوداء؛ عطّلها إن لاحظت بطئًا على الرسيفر."));
-        content.addView(heading("معلومات التطبيق"));
-        TextView sadaqah = Ui.text(this, "صدقة جارية عن أبي وأمي وإخوتي", 17, Ui.GOLD, true);
+        content.addView(animBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("حركة بطيئة خفيفة للزخارف الإسلامية الذهبية على الخلفية السوداء؛ عطّلها إن لاحظت بطئًا على الرسيفر.")));
+        content.addView(heading(Lang.s("معلومات التطبيق")));
+        TextView sadaqah = Ui.text(this, Lang.s("صدقة جارية عن أبي وأمي وإخوتي"), 17, Ui.GOLD, true);
         sadaqah.setGravity(Gravity.CENTER);
         content.addView(sadaqah);
         content.addView(body(GateMonitor.summaryArabic(this)));
-        content.addView(muted("التطبيق متاح للجميع ويعمل على جميع الأجهزة دون حصر على جهاز معين."));
-        content.addView(heading("التحديثات"));
-        content.addView(body("الإصدار الحالي: " + Updater.currentVersionName(this)
+        content.addView(muted(Lang.s("التطبيق متاح للجميع ويعمل على جميع الأجهزة دون حصر على جهاز معين.")));
+        Button phoneBtn = Ui.button(this, Lang.s("التحكم والتحميل بالهاتف (باركود)"), 13);
+        phoneBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { show("phone", true); }
+        });
+        content.addView(phoneBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("امسح الباركود بهاتفك لتحميل التطبيق على هاتف أندرويد، أو للتحكم بالرسيفر من الهاتف وهو على نفس شبكة الواي فاي.")));
+        if (phoneMode) {
+            Button linkBtn = Ui.button(this, Lang.s("الربط بالشاشة (تتبّع ومزامنة)"), 13);
+            linkBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { show("link", true); }
+            });
+            content.addView(linkBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 56), Ui.dp(this, 3)));
+            content.addView(muted(Lang.s("اربط هاتفك بالرسيفر على نفس الواي فاي: تتبّع الآية الجارية على الشاشة، وتحكّم بالتلاوة، ومزامنة المفضلة ومواضع المتابعة والمدينة وطريقة الحساب.")));
+        }
+        content.addView(heading(Lang.s("التحديثات")));
+        content.addView(body(Lang.s("الإصدار الحالي: ") + Updater.currentVersionName(this)
                 + " (" + Updater.currentVersionCode(this) + ")"));
         final Button updateAutoBtn = Ui.button(this,
-                "التحقق التلقائي من التحديثات: " + (Updater.autoOn(this) ? "مفعّل" : "معطّل"), 15);
+                Lang.s("التحقق التلقائي من التحديثات: ") + (Updater.autoOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 15);
         updateAutoBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean on = !Updater.autoOn(MainActivity.this);
                 Updater.setAutoOn(MainActivity.this, on);
-                updateAutoBtn.setText("التحقق التلقائي من التحديثات: " + (on ? "مفعّل" : "معطّل"));
-                toast(on ? "سيتحقق التطبيق من التحديثات تلقائيًا عند التشغيل"
-                        : "أُوقف التحقق التلقائي؛ يمكنك التحقق يدويًا في أي وقت");
+                updateAutoBtn.setText(Lang.s("التحقق التلقائي من التحديثات: ") + (on ? Lang.s("مفعّل") : Lang.s("معطّل")));
+                toast(on ? Lang.s("سيتحقق التطبيق من التحديثات تلقائيًا عند التشغيل")
+                        : Lang.s("أُوقف التحقق التلقائي؛ يمكنك التحقق يدويًا في أي وقت"));
             }
         });
-        content.addView(updateAutoBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        Button updateCheckBtn = Ui.button(this, "التحقق من التحديثات الآن", 13);
+        content.addView(updateAutoBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        Button updateCheckBtn = Ui.button(this, Lang.s("التحقق من التحديثات الآن"), 13);
         updateCheckBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { checkForUpdates(true); }
         });
-        content.addView(updateCheckBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
+        content.addView(updateCheckBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
         updateStatusView = muted(updateStatusText());
         content.addView(updateStatusView);
-        content.addView(muted("يتحقق التطبيق عبر الإنترنت من مستودع GitHub الرسمي (xconnapps/xconn-) "
-                + "عند التشغيل مرة كل 8 ساعات كحد أقصى إن كان التحقق التلقائي مفعّلًا. "
-                + "عند توفر إصدار جديد تظهر نافذة بجميع إضافاته ومميزاته، ويمكنك تنزيله وتثبيته من داخل التطبيق مباشرة."));
-        content.addView(heading("المدينة ومواقيت الصلاة"));
-        Button cityBtn = Ui.button(this, "المدينة: " + Prefs.city(this).label() + "  (تعديل يدوي)", 13);
+        content.addView(muted(Lang.s("يتحقق التطبيق عبر الإنترنت من مستودع GitHub الرسمي (xconnapps/xconn-) ")
+                + Lang.s("عند التشغيل مرة كل 8 ساعات كحد أقصى إن كان التحقق التلقائي مفعّلًا. ")
+                + Lang.s("عند توفر إصدار جديد تظهر نافذة بجميع إضافاته ومميزاته، ويمكنك تنزيله وتثبيته من داخل التطبيق مباشرة.")));
+        content.addView(heading(Lang.s("المدينة ومواقيت الصلاة")));
+        Button cityBtn = Ui.button(this, Lang.s("المدينة: ") + Prefs.city(this).label() + Lang.s("  (تعديل يدوي)"), 13);
         cityBtn.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { show("city", true); } });
-        content.addView(cityBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
+        content.addView(cityBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         final TextView ipCityStatus = muted(Prefs.citySource(this).isEmpty()
-                ? "تحديد المدينة تلقائيًا من عنوان IP لاتصال الإنترنت (قد يخطئ مع VPN أو مزوّد الإنترنت؛ التعديل اليدوي يبقى متاحًا دائمًا)."
+                ? Lang.s("تحديد المدينة تلقائيًا من عنوان IP لاتصال الإنترنت (قد يخطئ مع VPN أو مزوّد الإنترنت؛ التعديل اليدوي يبقى متاحًا دائمًا).")
                 : Prefs.citySource(this));
-        Button ipCityBtn = Ui.button(this, "تحديد المدينة تلقائيًا من الإنترنت", 13);
+        Button ipCityBtn = Ui.button(this, Lang.s("تحديد المدينة تلقائيًا من الإنترنت"), 13);
         ipCityBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                ipCityStatus.setText("جارٍ تحديد المدينة من الإنترنت...");
+                ipCityStatus.setText(Lang.s("جارٍ تحديد المدينة من الإنترنت..."));
                 io.execute(new Runnable() {
                     @Override public void run() {
                         try {
@@ -2153,19 +2908,19 @@ public class MainActivity extends Activity {
                             ui.post(new Runnable() {
                                 @Override public void run() {
                                     Prefs.setCity(MainActivity.this, r.city);
-                                    String src = "تم تحديد المدينة من الإنترنت: " + r.city.label()
-                                            + " (المصدر: " + r.source + ")";
+                                    String src = Lang.s("تم تحديد المدينة من الإنترنت: ") + r.city.label()
+                                            + Lang.s(" (المصدر: ") + r.source + ")";
                                     Prefs.setCitySource(MainActivity.this, src);
                                     ipCityStatus.setText(src);
                                     Scheduler.scheduleAll(MainActivity.this);
                                     updateHeader();
-                                    toast("المدينة: " + r.city.label());
+                                    toast(Lang.s("المدينة: ") + r.city.label());
                                 }
                             });
                         } catch (final Exception e) {
                             ui.post(new Runnable() {
                                 @Override public void run() {
-                                    ipCityStatus.setText("تعذّر تحديد المدينة من الإنترنت؛ تحقق من الاتصال أو اختر يدويًا.");
+                                    ipCityStatus.setText(Lang.s("تعذّر تحديد المدينة من الإنترنت؛ تحقق من الاتصال أو اختر يدويًا."));
                                 }
                             });
                         }
@@ -2173,15 +2928,15 @@ public class MainActivity extends Activity {
                 });
             }
         });
-        content.addView(ipCityBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
+        content.addView(ipCityBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         content.addView(ipCityStatus);
         final TextView weatherStatus = muted(Prefs.weatherStatus(this).isEmpty()
-                ? "تطبيق الطقس على رسيفرك: Weather Forecast إصدار 2.2. اضغط الزر لاكتشافه ومحاولة مزامنة المدينة عبر واجهاته العامة فقط؛ اختيارك اليدوي يبقى متاحًا دائمًا."
-                : Prefs.weatherStatus(this));
-        Button weatherBtn = Ui.button(this, "مزامنة مدينة تطبيق الطقس Weather Forecast", 13);
+                ? Lang.s("تطبيق الطقس على رسيفرك: Weather Forecast إصدار 2.2. اضغط الزر لاكتشافه ومحاولة مزامنة المدينة عبر واجهاته العامة فقط؛ اختيارك اليدوي يبقى متاحًا دائمًا.")
+                : Lang.s(Prefs.weatherStatus(this)));
+        Button weatherBtn = Ui.button(this, Lang.s("مزامنة مدينة تطبيق الطقس Weather Forecast"), 13);
         weatherBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                weatherStatus.setText("جارٍ البحث عن تطبيق الطقس ومحاولة المزامنة...");
+                weatherStatus.setText(Lang.s("جارٍ البحث عن تطبيق الطقس ومحاولة المزامنة..."));
                 io.execute(new Runnable() {
                     @Override public void run() {
                         final WeatherCityProvider.Result r = WeatherCityProvider.sync(MainActivity.this);
@@ -2193,51 +2948,51 @@ public class MainActivity extends Activity {
                                     updateHeader();
                                 }
                                 Prefs.setWeatherStatus(MainActivity.this, r.statusArabic);
-                                weatherStatus.setText(r.statusArabic);
-                                toast(r.city != null ? "تمت مزامنة المدينة: " + r.city.label()
-                                        : "انتهى فحص تطبيق الطقس - راجع الحالة في الإعدادات");
+                                weatherStatus.setText(Lang.s(r.statusArabic));
+                                toast(r.city != null ? Lang.s("تمت مزامنة المدينة: ") + r.city.label()
+                                        : Lang.s("انتهى فحص تطبيق الطقس - راجع الحالة في الإعدادات"));
                             }
                         });
                     }
                 });
             }
         });
-        content.addView(weatherBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
+        content.addView(weatherBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
         content.addView(weatherStatus);
 
-        final Button methodBtn = Ui.button(this, "طريقة الحساب: " + Prayer.METHODS[Prefs.method(this)], 13);
+        final Button methodBtn = Ui.button(this, Lang.s("طريقة الحساب: ") + Lang.s(Prayer.METHODS[Prefs.method(this)]), 13);
         methodBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("طريقة حساب مواقيت الصلاة")
-                        .setItems(Prayer.METHODS, new DialogInterface.OnClickListener() {
+                        .setTitle(Lang.s("طريقة حساب مواقيت الصلاة"))
+                        .setItems(Lang.methods(), new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int which) {
                                 Prefs.setMethod(MainActivity.this, which);
-                                methodBtn.setText("طريقة الحساب: " + Prayer.METHODS[which]);
+                                methodBtn.setText(Lang.s("طريقة الحساب: ") + Lang.s(Prayer.METHODS[which]));
                                 Scheduler.scheduleAll(MainActivity.this);
                                 updateHeader();
                             }
                         }).show();
             }
         });
-        content.addView(methodBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
+        content.addView(methodBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
 
-        final Button asrBtn = Ui.button(this, "العصر: " + (Prefs.hanafi(this) ? "حنفي" : "قياسي (الجمهور)"), 13);
+        final Button asrBtn = Ui.button(this, Lang.s("العصر: ") + (Prefs.hanafi(this) ? Lang.s("حنفي") : Lang.s("قياسي (الجمهور)")), 13);
         asrBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean h = !Prefs.hanafi(MainActivity.this);
                 Prefs.setHanafi(MainActivity.this, h);
-                asrBtn.setText("العصر: " + (h ? "حنفي" : "قياسي (الجمهور)"));
+                asrBtn.setText(Lang.s("العصر: ") + (h ? Lang.s("حنفي") : Lang.s("قياسي (الجمهور)")));
                 Scheduler.scheduleAll(MainActivity.this);
             }
         });
-        content.addView(asrBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
+        content.addView(asrBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
 
-        content.addView(body("تعديل كل وقت بالدقائق (+ / -):"));
+        content.addView(body(Lang.s("تعديل كل وقت بالدقائق (+ / -):")));
         for (int i = 0; i < 6; i++) {
             final int idx = i;
             LinearLayout row = Ui.row(this);
-            TextView name = Ui.text(this, Prayer.NAMES[i], 15, Ui.TEXT, true);
+            TextView name = Ui.text(this, Lang.s(Prayer.NAMES[i]), 15, Ui.TEXT, true);
             final TextView val = Ui.text(this, String.valueOf(Prefs.offset(this, i)), 15, Ui.GOLD, true);
             val.setGravity(Gravity.CENTER);
             Button minus = Ui.button(this, "-", 17);
@@ -2263,91 +3018,91 @@ public class MainActivity extends Activity {
             content.addView(row);
         }
 
-        content.addView(heading("النوافذ المنبثقة والتنبيهات"));
-        final String[] tickerSpeedLabels = {"بطيئة", "متوسطة", "سريعة"};
+        content.addView(heading(Lang.s("النوافذ المنبثقة والتنبيهات")));
+        final String[] tickerSpeedLabels = {Lang.s("بطيئة"), Lang.s("متوسطة"), Lang.s("سريعة")};
         final Button tickerSpeedBtn = Ui.button(this,
-                "سرعة شريط الأخبار المنبثق: " + tickerSpeedLabels[Prefs.tickerSpeedMode(this)], 13);
+                Lang.s("سرعة شريط الأخبار المنبثق: ") + tickerSpeedLabels[Prefs.tickerSpeedMode(this)], 13);
         tickerSpeedBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 int now = (Prefs.tickerSpeedMode(MainActivity.this) + 1) % 3;
                 Prefs.setInt(MainActivity.this, "ticker_speed_mode", now);
-                tickerSpeedBtn.setText("سرعة شريط الأخبار المنبثق: " + tickerSpeedLabels[now]);
+                tickerSpeedBtn.setText(Lang.s("سرعة شريط الأخبار المنبثق: ") + tickerSpeedLabels[now]);
             }
         });
-        content.addView(tickerSpeedBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
-        content.addView(muted("النافذة شريط أخبار رفيع وضعيف الشفافية في أعلى الشاشة يمرّ فيه الدعاء أو الآية متحركًا ولا يحجب المشاهدة، وفيه زر إغلاق فقط (وفتح/مشاهدة عند الحاجة)."));
-        content.addView(toggleButton("آيات الأدعية والخير والتفاؤل في النوافذ", Prefs.verseDuaPopupOn(this), "verse_dua_popup_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
-        content.addView(toggleButton("النافذة المصغّرة لتتبّع الآية أثناء التصفح", Prefs.miniPlayerOn(this), "mini_player_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
-        content.addView(heading("تنبيهات مكة والمدينة والبث المباشر"));
-        content.addView(toggleButton("تذكير بوقت الصلاة في مكة المكرمة (ثابت)", Prefs.makkahOn(this), "makkah_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
-        content.addView(toggleButton("تذكير بوقت الصلاة في المدينة المنورة (ثابت)", Prefs.madinahOn(this), "madinah_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
-        content.addView(muted("عند دخول وقت الصلاة في مكة تظهر نافذة فيها «إغلاق» و«مشاهدة الصلاة» تفتح قسم البث المباشر من الحرم المكي (قناة القرآن الكريم السعودية)."));
-        Button liveBtn = Ui.button(this, Lang.t(this, "live") + " - الحرم المكي", 13);
+        content.addView(tickerSpeedBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("النافذة شريط أخبار رفيع وضعيف الشفافية في أعلى الشاشة يمرّ فيه الدعاء أو الآية متحركًا ولا يحجب المشاهدة، وفيه زر إغلاق فقط (وفتح/مشاهدة عند الحاجة).")));
+        content.addView(toggleButton(Lang.s("آيات الأدعية والخير والتفاؤل في النوافذ"), Prefs.verseDuaPopupOn(this), "verse_dua_popup_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(toggleButton(Lang.s("النافذة المصغّرة لتتبّع الآية أثناء التصفح"), Prefs.miniPlayerOn(this), "mini_player_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(heading(Lang.s("تنبيهات مكة والمدينة والبث المباشر")));
+        content.addView(toggleButton(Lang.s("تذكير بوقت الصلاة في مكة المكرمة (ثابت)"), Prefs.makkahOn(this), "makkah_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(toggleButton(Lang.s("تذكير بوقت الصلاة في المدينة المنورة (ثابت)"), Prefs.madinahOn(this), "madinah_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("عند دخول وقت الصلاة في مكة تظهر نافذة فيها «إغلاق» و«مشاهدة الصلاة» تفتح قسم البث المباشر من الحرم المكي (قناة القرآن الكريم السعودية).")));
+        Button liveBtn = Ui.button(this, Lang.t(this, "live") + Lang.s(" - الحرم المكي"), 13);
         liveBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { liveChannel = "makkah"; show("live", true); }
         });
-        content.addView(liveBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
-        content.addView(toggleButton("نافذة آية اليوم", Prefs.verseOn(this), "verse_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        content.addView(timeRow("وقت آية اليوم", "verse_h", "verse_m", Prefs.verseHour(this), Prefs.verseMin(this)));
-        content.addView(toggleButton("نافذة الدعاء والذكر", Prefs.duaOn(this), "dua_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        content.addView(timeRow("وقت الدعاء والذكر", "dua_h", "dua_m", Prefs.duaHour(this), Prefs.duaMin(this)));
-        final String[] duaModes = {"في ساعة محددة (الوقت أعلاه)", "كل فترة زمنية (تكرار)"};
+        content.addView(liveBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(toggleButton(Lang.s("نافذة آية اليوم"), Prefs.verseOn(this), "verse_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(timeRow(Lang.s("وقت آية اليوم"), "verse_h", "verse_m", Prefs.verseHour(this), Prefs.verseMin(this)));
+        content.addView(toggleButton(Lang.s("نافذة الدعاء والذكر"), Prefs.duaOn(this), "dua_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(timeRow(Lang.s("وقت الدعاء والذكر"), "dua_h", "dua_m", Prefs.duaHour(this), Prefs.duaMin(this)));
+        final String[] duaModes = {Lang.s("في ساعة محددة (الوقت أعلاه)"), Lang.s("كل فترة زمنية (تكرار)")};
         final Button duaModeBtn = Ui.button(this,
-                "طريقة ظهور الأدعية والأذكار: " + duaModes[Prefs.duaMode(this)], 15);
+                Lang.s("طريقة ظهور الأدعية والأذكار: ") + duaModes[Prefs.duaMode(this)], 15);
         duaModeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("طريقة ظهور نوافذ الأدعية والأذكار")
+                        .setTitle(Lang.s("طريقة ظهور نوافذ الأدعية والأذكار"))
                         .setItems(duaModes, new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int which) {
                                 Prefs.setInt(MainActivity.this, "dua_mode", which);
                                 if (which == 1) Scheduler.resetDuaInterval(MainActivity.this);
-                                duaModeBtn.setText("طريقة ظهور الأدعية والأذكار: " + duaModes[which]);
+                                duaModeBtn.setText(Lang.s("طريقة ظهور الأدعية والأذكار: ") + duaModes[which]);
                                 Scheduler.scheduleAll(MainActivity.this);
                             }
                         }).show();
             }
         });
-        content.addView(duaModeBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
+        content.addView(duaModeBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
         final int[] duaIntervals = {5, 10, 15, 30, 60};
-        final String[] duaIntervalLabels = {"كل 5 دقائق", "كل 10 دقائق", "كل 15 دقيقة", "كل 30 دقيقة", "كل ساعة"};
+        final String[] duaIntervalLabels = {Lang.s("كل 5 دقائق"), Lang.s("كل 10 دقائق"), Lang.s("كل 15 دقيقة"), Lang.s("كل 30 دقيقة"), Lang.s("كل ساعة")};
         final Button duaIntervalBtn = Ui.button(this,
-                "تكرار الأدعية والأذكار: " + duaIntervalLabels[java.util.Arrays.binarySearch(duaIntervals, Prefs.duaIntervalMin(this)) < 0
+                Lang.s("تكرار الأدعية والأذكار: ") + duaIntervalLabels[java.util.Arrays.binarySearch(duaIntervals, Prefs.duaIntervalMin(this)) < 0
                         ? 2 : java.util.Arrays.binarySearch(duaIntervals, Prefs.duaIntervalMin(this))], 15);
         duaIntervalBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("تكرار نوافذ الأدعية والأذكار")
+                        .setTitle(Lang.s("تكرار نوافذ الأدعية والأذكار"))
                         .setItems(duaIntervalLabels, new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int which) {
                                 Prefs.setInt(MainActivity.this, "dua_interval_min", duaIntervals[which]);
                                 Prefs.setInt(MainActivity.this, "dua_mode", 1);
-                                duaModeBtn.setText("طريقة ظهور الأدعية والأذكار: " + duaModes[1]);
-                                duaIntervalBtn.setText("تكرار الأدعية والأذكار: " + duaIntervalLabels[which]);
+                                duaModeBtn.setText(Lang.s("طريقة ظهور الأدعية والأذكار: ") + duaModes[1]);
+                                duaIntervalBtn.setText(Lang.s("تكرار الأدعية والأذكار: ") + duaIntervalLabels[which]);
                                 Scheduler.resetDuaInterval(MainActivity.this);
                                 Scheduler.scheduleAll(MainActivity.this);
                             }
                         }).show();
             }
         });
-        content.addView(duaIntervalBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        content.addView(toggleButton("أدعية حصن المسلم في النافذة المنبثقة", Prefs.hisnPopupOn(this), "hisn_popup_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        content.addView(muted("عند التفعيل (الافتراضي) تتناوب أدعية وأذكار حصن المسلم في نافذة الدعاء: "
-                + "ذكر مختلف في كل ظهور بترتيب الكتاب، مع عنوان الباب وزر يفتح الباب والذكر نفسه. "
-                + "الوقت الافتراضي الذي اخترناه: الساعة المحددة أعلاه (7:00 مساءً)، أو كل فترة إن اخترت التكرار. "
-                + "عند التعطيل تعود الأدعية القرآنية وأدعية الصلاة المدمجة."));
+        content.addView(duaIntervalBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(toggleButton(Lang.s("أدعية حصن المسلم في النافذة المنبثقة"), Prefs.hisnPopupOn(this), "hisn_popup_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("عند التفعيل (الافتراضي) تتناوب أدعية وأذكار حصن المسلم في نافذة الدعاء: ")
+                + Lang.s("ذكر مختلف في كل ظهور بترتيب الكتاب، مع عنوان الباب وزر يفتح الباب والذكر نفسه. ")
+                + Lang.s("الوقت الافتراضي الذي اخترناه: الساعة المحددة أعلاه (7:00 مساءً)، أو كل فترة إن اخترت التكرار. ")
+                + Lang.s("عند التعطيل تعود الأدعية القرآنية وأدعية الصلاة المدمجة.")));
         final TextView hisnTestStatus = muted("");
-        Button hisnTest = Ui.button(this, "تجربة نافذة حصن المسلم الآن (مع فحص الصوت)", 13);
+        Button hisnTest = Ui.button(this, Lang.s("تجربة نافذة حصن المسلم الآن (مع فحص الصوت)"), 13);
         hisnTest.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                hisnTestStatus.setText("جارٍ فحص صوت حصن المسلم...");
+                hisnTestStatus.setText(Lang.s("جارٍ فحص صوت حصن المسلم..."));
                 io.execute(new Runnable() {
                     @Override public void run() {
                         String status;
@@ -2355,12 +3110,12 @@ public class MainActivity extends Activity {
                             java.util.List<Api.AdhkarItem> items =
                                     Api.hisnChapterItems(MainActivity.this, Prefs.hisnChapter(MainActivity.this));
                             Api.AdhkarItem it = items.get(Math.min(Prefs.hisnItemIndex(MainActivity.this), items.size() - 1));
-                            status = "رابط الصوت: " + it.audioUrl + "\nحالة الرابط: "
+                            status = Lang.s("رابط الصوت: ") + it.audioUrl + Lang.s("\nحالة الرابط: ")
                                     + Api.audioStatus(it.audioUrl)
-                                    + "\nالصوت مفعّل: " + (Prefs.popupAudioOn(MainActivity.this) ? "نعم" : "لا")
-                                    + " - القوة: " + Prefs.popupVolumePercent(MainActivity.this) + "%";
+                                    + Lang.s("\nالصوت مفعّل: ") + (Prefs.popupAudioOn(MainActivity.this) ? Lang.s("نعم") : Lang.s("لا"))
+                                    + Lang.s(" - القوة: ") + Prefs.popupVolumePercent(MainActivity.this) + "%";
                         } catch (Exception e) {
-                            status = "تعذّر فحص الصوت: " + e.getMessage();
+                            status = Lang.s("تعذّر فحص الصوت: ") + e.getMessage();
                         }
                         final String fStatus = status;
                         ui.post(new Runnable() {
@@ -2370,71 +3125,71 @@ public class MainActivity extends Activity {
                 });
                 Intent i = new Intent(MainActivity.this, ReminderReceiver.class);
                 i.putExtra("type", Scheduler.TYPE_DUA);
-                i.putExtra("title", "حصن المسلم - تجربة");
-                i.putExtra("body", "جارٍ جلب ذكر من حصن المسلم...");
+                i.putExtra("title", Lang.s("حصن المسلم - تجربة"));
+                i.putExtra("body", Lang.s("جارٍ جلب ذكر من حصن المسلم..."));
                 i.putExtra("action", "hisn");
                 i.putExtra("force_hisn", true);
                 sendBroadcast(i);
             }
         });
-        content.addView(hisnTest, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
+        content.addView(hisnTest, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
         final Button popupAudioBtn = Ui.button(this,
-                "صوت النافذة المنبثقة: " + (Prefs.popupAudioOn(this) ? "مفعّل" : "معطّل"), 15);
+                Lang.s("صوت النافذة المنبثقة: ") + (Prefs.popupAudioOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 15);
         popupAudioBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean on = !Prefs.popupAudioOn(MainActivity.this);
                 Prefs.setBool(MainActivity.this, "popup_audio_on", on);
-                popupAudioBtn.setText("صوت النافذة المنبثقة: " + (on ? "مفعّل" : "معطّل"));
+                popupAudioBtn.setText(Lang.s("صوت النافذة المنبثقة: ") + (on ? Lang.s("مفعّل") : Lang.s("معطّل")));
                 if (!on) PopupAudio.stop();
             }
         });
-        content.addView(popupAudioBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
+        content.addView(popupAudioBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
         final int[] popupVolumes = {100, 65, 35, 15, 0};
-        final String[] popupVolumeLabels = {"عالي 100%", "متوسط 65% (افتراضي)", "ضعيف 35%", "ضعيف جدًا 15%", "كتم 0%"};
+        final String[] popupVolumeLabels = {Lang.s("عالي 100%"), Lang.s("متوسط 65% (افتراضي)"), Lang.s("ضعيف 35%"), Lang.s("ضعيف جدًا 15%"), Lang.s("كتم 0%")};
         int volIdx = 1;
         for (int i = 0; i < popupVolumes.length; i++)
             if (popupVolumes[i] == Prefs.popupVolumePercent(this)) volIdx = i;
         final Button popupVolumeBtn = Ui.button(this,
-                "قوة صوت النافذة: " + popupVolumeLabels[volIdx], 15);
+                Lang.s("قوة صوت النافذة: ") + popupVolumeLabels[volIdx], 15);
         popupVolumeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("قوة صوت النافذة المنبثقة")
+                        .setTitle(Lang.s("قوة صوت النافذة المنبثقة"))
                         .setItems(popupVolumeLabels, new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int which) {
                                 Prefs.setInt(MainActivity.this, "popup_volume_percent", popupVolumes[which]);
-                                popupVolumeBtn.setText("قوة صوت النافذة: " + popupVolumeLabels[which]);
+                                popupVolumeBtn.setText(Lang.s("قوة صوت النافذة: ") + popupVolumeLabels[which]);
                                 PopupAudio.applyVolume(MainActivity.this);
                             }
                         }).show();
             }
         });
-        content.addView(popupVolumeBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        content.addView(muted("عند ظهور نافذة حصن المسلم يُشغَّل صوت الذكر من المصدر الرسمي مع النافذة "
-                + "(مفعّل افتراضيًا بقوة متوسطة 65% بناءً على طلبك). القوة نسبية لصوت النافذة فقط ولا تغيّر صوت الجهاز. "
-                + "يتوقف الصوت عند اختفاء النافذة أو إغلاقها أو فتحها أو تأجيلها، ولا يتداخل مع نافذة أخرى. "
-                + "إن لم يوجد صوت للذكر في المصدر يُستخدم نطق عربي من الجهاز إن توفر، وإلا ظهر النص صامتًا. "
-                + "جرّب المستوى بزر «تجربة نافذة حصن المسلم الآن» أو زر تجربة النافذة أسفل الإعدادات."));
+        content.addView(popupVolumeBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("عند ظهور نافذة حصن المسلم يُشغَّل صوت الذكر من المصدر الرسمي مع النافذة ")
+                + Lang.s("(مفعّل افتراضيًا بقوة متوسطة 65% بناءً على طلبك). القوة نسبية لصوت النافذة فقط ولا تغيّر صوت الجهاز. ")
+                + Lang.s("يتوقف الصوت عند اختفاء النافذة أو إغلاقها أو فتحها أو تأجيلها، ولا يتداخل مع نافذة أخرى. ")
+                + Lang.s("إن لم يوجد صوت للذكر في المصدر يُستخدم نطق عربي من الجهاز إن توفر، وإلا ظهر النص صامتًا. ")
+                + Lang.s("جرّب المستوى بزر «تجربة نافذة حصن المسلم الآن» أو زر تجربة النافذة أسفل الإعدادات.")));
         final int[] popupDurations = {10, 20, 30, 60};
-        final String[] popupDurationLabels = {"10 ثوانٍ", "20 ثانية (افتراضي)", "30 ثانية", "60 ثانية"};
+        final String[] popupDurationLabels = {Lang.s("10 ثوانٍ"), Lang.s("20 ثانية (افتراضي)"), Lang.s("30 ثانية"), Lang.s("60 ثانية")};
         final Button popupDurationBtn = Ui.button(this,
-                "مدة ظهور النافذة المنبثقة: " + popupDurationLabels[java.util.Arrays.binarySearch(popupDurations, Prefs.popupDurationSec(this)) < 0
+                Lang.s("مدة ظهور النافذة المنبثقة: ") + popupDurationLabels[java.util.Arrays.binarySearch(popupDurations, Prefs.popupDurationSec(this)) < 0
                         ? 1 : java.util.Arrays.binarySearch(popupDurations, Prefs.popupDurationSec(this))], 15);
         popupDurationBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("مدة ظهور النافذة المنبثقة ثم اختفائها")
+                        .setTitle(Lang.s("مدة ظهور النافذة المنبثقة ثم اختفائها"))
                         .setItems(popupDurationLabels, new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int which) {
                                 Prefs.setInt(MainActivity.this, "popup_duration_sec", popupDurations[which]);
-                                popupDurationBtn.setText("مدة ظهور النافذة المنبثقة: " + popupDurationLabels[which]);
+                                popupDurationBtn.setText(Lang.s("مدة ظهور النافذة المنبثقة: ") + popupDurationLabels[which]);
                             }
                         }).show();
             }
         });
-        content.addView(popupDurationBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        content.addView(muted("افتراضيًا تظهر الأدعية في الساعة المحددة وتختفي النافذة بعد 20 ثانية. اختر «كل فترة زمنية» لتكرارها كل 10 أو 15 أو 30 دقيقة أو كل ساعة، دون التأثير في تنبيهات الصلاة وأذكار الصباح والمساء."));
-        final TextView opacityLabel = Ui.text(this, "شفافية شريط الأخبار المنبثق: " + Prefs.popupOpacity(this) + "% (30% ضعيفة جدًا - 100% معتمة)", 15, Ui.TEXT, true);
+        content.addView(popupDurationBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("افتراضيًا تظهر الأدعية في الساعة المحددة وتختفي النافذة بعد 20 ثانية. اختر «كل فترة زمنية» لتكرارها كل 10 أو 15 أو 30 دقيقة أو كل ساعة، دون التأثير في تنبيهات الصلاة وأذكار الصباح والمساء.")));
+        final TextView opacityLabel = Ui.text(this, Lang.s("شفافية شريط الأخبار المنبثق: ") + Prefs.popupOpacity(this) + Lang.s("% (30% ضعيفة جدًا - 100% معتمة)"), 15, Ui.TEXT, true);
         content.addView(opacityLabel);
         SeekBar opacityBar = new SeekBar(this);
         opacityBar.setMax(70);
@@ -2443,99 +3198,99 @@ public class MainActivity extends Activity {
             @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                 int v = 30 + progress;
                 Prefs.setInt(MainActivity.this, "popup_opacity_v2", v);
-                opacityLabel.setText("شفافية شريط الأخبار المنبثق: " + v + "% (30% ضعيفة جدًا - 100% معتمة)");
+                opacityLabel.setText(Lang.s("شفافية شريط الأخبار المنبثق: ") + v + Lang.s("% (30% ضعيفة جدًا - 100% معتمة)"));
             }
             @Override public void onStartTrackingTouch(SeekBar bar) {}
             @Override public void onStopTrackingTouch(SeekBar bar) {}
         });
         content.addView(opacityBar);
-        content.addView(muted("الافتراضي 55% ضعيف جدًا حتى لا يحجب الشريط المشاهدة، مع بقاء النص واضحًا. جرّبه بزر «تجربة النافذة المنبثقة الآن» أسفل الإعدادات."));
-        content.addView(heading("العد التنازلي لرمضان"));
+        content.addView(muted(Lang.s("الافتراضي 55% ضعيف جدًا حتى لا يحجب الشريط المشاهدة، مع بقاء النص واضحًا. جرّبه بزر «تجربة النافذة المنبثقة الآن» أسفل الإعدادات.")));
+        content.addView(heading(Lang.s("العد التنازلي لرمضان")));
         final String[] ramadanFreqLabels = {
-                "تلقائي (أسبوعيًا الجمعة 20:00، ويوميًا قبل رمضان بـ30 يومًا)",
-                "كل يوم في ساعة محددة", "كل فترة زمنية (تكرار)", "إيقاف"};
+                Lang.s("تلقائي (أسبوعيًا الجمعة 20:00، ويوميًا قبل رمضان بـ30 يومًا)"),
+                Lang.s("كل يوم في ساعة محددة"), Lang.s("كل فترة زمنية (تكرار)"), Lang.s("إيقاف")};
         final Button ramadanFreqBtn = Ui.button(this,
-                "تكرار نافذة العد التنازلي لرمضان: " + ramadanFreqLabels[Prefs.ramadanFreqMode(this)], 15);
+                Lang.s("تكرار نافذة العد التنازلي لرمضان: ") + ramadanFreqLabels[Prefs.ramadanFreqMode(this)], 15);
         ramadanFreqBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("تكرار نافذة العد التنازلي لرمضان")
+                        .setTitle(Lang.s("تكرار نافذة العد التنازلي لرمضان"))
                         .setItems(ramadanFreqLabels, new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int which) {
                                 Prefs.setInt(MainActivity.this, "ramadan_freq_mode", which);
                                 Prefs.setBool(MainActivity.this, "ramadan_on", which != 3);
                                 if (which == 2) Scheduler.resetRamadanInterval(MainActivity.this);
-                                ramadanFreqBtn.setText("تكرار نافذة العد التنازلي لرمضان: " + ramadanFreqLabels[which]);
+                                ramadanFreqBtn.setText(Lang.s("تكرار نافذة العد التنازلي لرمضان: ") + ramadanFreqLabels[which]);
                                 Scheduler.scheduleAll(MainActivity.this);
                             }
                         }).show();
             }
         });
-        content.addView(ramadanFreqBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        content.addView(timeRow("وقت نافذة رمضان اليومية", "ramadan_daily_h", "ramadan_daily_m",
+        content.addView(ramadanFreqBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(timeRow(Lang.s("وقت نافذة رمضان اليومية"), "ramadan_daily_h", "ramadan_daily_m",
                 Prefs.ramadanDailyHour(this), Prefs.ramadanDailyMin(this)));
         final int[] ramadanIntervals = {10, 15, 30, 60};
-        final String[] ramadanIntervalLabels = {"كل 10 دقائق", "كل 15 دقيقة", "كل 30 دقيقة", "كل ساعة"};
+        final String[] ramadanIntervalLabels = {Lang.s("كل 10 دقائق"), Lang.s("كل 15 دقيقة"), Lang.s("كل 30 دقيقة"), Lang.s("كل ساعة")};
         final Button ramadanIntervalBtn = Ui.button(this,
-                "فترة تكرار نافذة رمضان: " + ramadanIntervalLabels[java.util.Arrays.binarySearch(ramadanIntervals, Prefs.ramadanIntervalMin(this)) < 0
+                Lang.s("فترة تكرار نافذة رمضان: ") + ramadanIntervalLabels[java.util.Arrays.binarySearch(ramadanIntervals, Prefs.ramadanIntervalMin(this)) < 0
                         ? 3 : java.util.Arrays.binarySearch(ramadanIntervals, Prefs.ramadanIntervalMin(this))], 15);
         ramadanIntervalBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("فترة تكرار نافذة العد التنازلي لرمضان")
+                        .setTitle(Lang.s("فترة تكرار نافذة العد التنازلي لرمضان"))
                         .setItems(ramadanIntervalLabels, new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int which) {
                                 Prefs.setInt(MainActivity.this, "ramadan_interval_min", ramadanIntervals[which]);
                                 Prefs.setInt(MainActivity.this, "ramadan_freq_mode", 2);
                                 Prefs.setBool(MainActivity.this, "ramadan_on", true);
-                                ramadanFreqBtn.setText("تكرار نافذة العد التنازلي لرمضان: " + ramadanFreqLabels[2]);
-                                ramadanIntervalBtn.setText("فترة تكرار نافذة رمضان: " + ramadanIntervalLabels[which]);
+                                ramadanFreqBtn.setText(Lang.s("تكرار نافذة العد التنازلي لرمضان: ") + ramadanFreqLabels[2]);
+                                ramadanIntervalBtn.setText(Lang.s("فترة تكرار نافذة رمضان: ") + ramadanIntervalLabels[which]);
                                 Scheduler.resetRamadanInterval(MainActivity.this);
                                 Scheduler.scheduleAll(MainActivity.this);
                             }
                         }).show();
             }
         });
-        content.addView(ramadanIntervalBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        final String[] ramadanAdjustLabels = {"قبل يوم (-1)", "كما هو متوقع (0)", "بعد يوم (+1)"};
+        content.addView(ramadanIntervalBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        final String[] ramadanAdjustLabels = {Lang.s("قبل يوم (-1)"), Lang.s("كما هو متوقع (0)"), Lang.s("بعد يوم (+1)")};
         final Button ramadanAdjustBtn = Ui.button(this,
-                "تعديل موعد رمضان المتوقع: " + ramadanAdjustLabels[Prefs.ramadanAdjust(this) + 1], 15);
+                Lang.s("تعديل موعد رمضان المتوقع: ") + ramadanAdjustLabels[Prefs.ramadanAdjust(this) + 1], 15);
         ramadanAdjustBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(MainActivity.this)
-                        .setTitle("تعديل موعد رمضان المتوقع حسب رؤية الهلال")
+                        .setTitle(Lang.s("تعديل موعد رمضان المتوقع حسب رؤية الهلال"))
                         .setItems(ramadanAdjustLabels, new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int which) {
                                 Prefs.setInt(MainActivity.this, "ramadan_adjust", which - 1);
-                                ramadanAdjustBtn.setText("تعديل موعد رمضان المتوقع: " + ramadanAdjustLabels[which]);
+                                ramadanAdjustBtn.setText(Lang.s("تعديل موعد رمضان المتوقع: ") + ramadanAdjustLabels[which]);
                                 Scheduler.scheduleAll(MainActivity.this);
                             }
                         }).show();
             }
         });
-        content.addView(ramadanAdjustBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        content.addView(muted("الافتراضي «تلقائي» حتى لا تفاجئك النوافذ بعد الترقية: أسبوعيًا مساء الجمعة 20:00 عندما يكون رمضان بعيدًا، "
-                + "ويوميًا 20:00 قبل رمضان بـ30 يومًا، وتشجيع أقوى على الخير والصدقة في آخر 7 أيام. "
-                + "أو اختر كل يوم في ساعة محددة (الافتراضي 20:00)، أو التكرار كل 10/15/30 دقيقة أو كل ساعة، أو الإيقاف. "
-                + "كل نافذة تتضمن العدّ ودعاءً لرمضان وحثًّا على الصدقة، وتختفي بعد مدة النافذة المضبوطة أعلاه (20 ثانية افتراضيًا). الموعد: "
+        content.addView(ramadanAdjustBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("الافتراضي «تلقائي» حتى لا تفاجئك النوافذ بعد الترقية: أسبوعيًا مساء الجمعة 20:00 عندما يكون رمضان بعيدًا، ")
+                + Lang.s("ويوميًا 20:00 قبل رمضان بـ30 يومًا، وتشجيع أقوى على الخير والصدقة في آخر 7 أيام. ")
+                + Lang.s("أو اختر كل يوم في ساعة محددة (الافتراضي 20:00)، أو التكرار كل 10/15/30 دقيقة أو كل ساعة، أو الإيقاف. ")
+                + Lang.s("كل نافذة تتضمن العدّ ودعاءً لرمضان وحثًّا على الصدقة، وتختفي بعد مدة النافذة المضبوطة أعلاه (20 ثانية افتراضيًا). الموعد: ")
                 + Ramadan.dateLabel(Ramadan.info(this))));
-        content.addView(toggleButton("نافذة أذكار الصباح", Prefs.adhkarMorningOn(this), "adhkar_morning_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        content.addView(timeRow("وقت أذكار الصباح", "adhkar_morning_h", "adhkar_morning_m",
+        content.addView(toggleButton(Lang.s("نافذة أذكار الصباح"), Prefs.adhkarMorningOn(this), "adhkar_morning_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(timeRow(Lang.s("وقت أذكار الصباح"), "adhkar_morning_h", "adhkar_morning_m",
                 Prefs.adhkarMorningHour(this), Prefs.adhkarMorningMin(this)));
-        content.addView(toggleButton("نافذة أذكار المساء", Prefs.adhkarEveningOn(this), "adhkar_evening_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        content.addView(timeRow("وقت أذكار المساء", "adhkar_evening_h", "adhkar_evening_m",
+        content.addView(toggleButton(Lang.s("نافذة أذكار المساء"), Prefs.adhkarEveningOn(this), "adhkar_evening_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(timeRow(Lang.s("وقت أذكار المساء"), "adhkar_evening_h", "adhkar_evening_m",
                 Prefs.adhkarEveningHour(this), Prefs.adhkarEveningMin(this)));
-        content.addView(toggleButton("تنبيه عند دخول وقت الصلاة", Prefs.prayerOn(this), "prayer_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
-        content.addView(toggleButton("تذكير قبل الصلاة بـ10 دقائق", Prefs.prayerPreOn(this), "prayer_pre_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 38), Ui.dp(this, 3)));
+        content.addView(toggleButton(Lang.s("تنبيه عند دخول وقت الصلاة"), Prefs.prayerOn(this), "prayer_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(toggleButton(Lang.s("تذكير قبل الصلاة بـ10 دقائق"), Prefs.prayerPreOn(this), "prayer_pre_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
 
-        content.addView(heading("صلاحيات الظهور فوق التطبيقات"));
+        content.addView(heading(Lang.s("صلاحيات الظهور فوق التطبيقات")));
         boolean overlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
-        content.addView(body("الظهور فوق التطبيقات الأخرى: " + (overlay ? "مسموح" : "غير مسموح - ستظهر التنبيهات كنافذة/إشعار بدلًا من بطاقة فوق المشاهدة")));
-        Button overlayBtn = Ui.button(this, "فتح إعداد الظهور فوق التطبيقات", 13);
+        content.addView(body(Lang.s("الظهور فوق التطبيقات الأخرى: ") + (overlay ? Lang.s("مسموح") : Lang.s("غير مسموح - ستظهر التنبيهات كنافذة/إشعار بدلًا من بطاقة فوق المشاهدة"))));
+        Button overlayBtn = Ui.button(this, Lang.s("فتح إعداد الظهور فوق التطبيقات"), 13);
         overlayBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (Build.VERSION.SDK_INT >= 23) {
@@ -2545,46 +3300,46 @@ public class MainActivity extends Activity {
                         startActivity(i);
                     } catch (Exception e) {
                         try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION)); }
-                        catch (Exception e2) { toast("هذا الرسيفر لا يعرض إعداد الظهور فوق التطبيقات"); }
+                        catch (Exception e2) { toast(Lang.s("هذا الرسيفر لا يعرض إعداد الظهور فوق التطبيقات")); }
                     }
-                } else toast("لا حاجة لهذا الإذن في إصدار أندرويد هذا");
+                } else toast(Lang.s("لا حاجة لهذا الإذن في إصدار أندرويد هذا"));
             }
         });
-        content.addView(overlayBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
+        content.addView(overlayBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
 
         if (Build.VERSION.SDK_INT >= 31) {
-            Button exactBtn = Ui.button(this, "إعداد المنبّهات الدقيقة لمواقيت الصلاة", 13);
+            Button exactBtn = Ui.button(this, Lang.s("إعداد المنبّهات الدقيقة لمواقيت الصلاة"), 13);
             exactBtn.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     try {
                         Intent i = new Intent("android.settings.REQUEST_SCHEDULE_EXACT_ALARM",
                                 Uri.parse("package:" + getPackageName()));
                         startActivity(i);
-                    } catch (Exception e) { toast("تعذّر فتح إعداد المنبّهات الدقيقة على هذا الرسيفر"); }
+                    } catch (Exception e) { toast(Lang.s("تعذّر فتح إعداد المنبّهات الدقيقة على هذا الرسيفر")); }
                 }
             });
-            content.addView(exactBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
+            content.addView(exactBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         }
-        Button test = Ui.button(this, "تجربة النافذة المنبثقة الآن", 13);
+        Button test = Ui.button(this, Lang.s("تجربة النافذة المنبثقة الآن"), 13);
         test.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Intent i = new Intent(MainActivity.this, ReminderReceiver.class);
                 String[] verse = Scheduler.verseForToday();
                 i.putExtra("type", Scheduler.TYPE_VERSE);
-                i.putExtra("title", "آية اليوم - تجربة");
+                i.putExtra("title", Lang.s("آية اليوم - تجربة"));
                 i.putExtra("body", verse[0] + "\n" + verse[1]);
                 i.putExtra("tts_text", verse[0]);
                 sendBroadcast(i);
             }
         });
         content.addView(test, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 54), Ui.dp(this, 6)));
-        content.addView(muted("xconn نور القرآن - إصدار " + Updater.currentVersionName(this) + " لأجهزة Android TV Box"));
+        content.addView(muted(Lang.s("xconn نور القرآن - إصدار ") + Updater.currentVersionName(this) + Lang.s(" لأجهزة Android TV Box")));
     }
 
     // ---------- in-app online update (v1.6) ----------
     private String updateStatusText() {
-        String st = Updater.lastStatus(this);
-        return "آخر تحقق: " + Updater.lastCheckLabel(this)
+        String st = Lang.s(Updater.lastStatus(this));
+        return Lang.s("آخر تحقق: ") + Updater.lastCheckLabel(this)
                 + (st == null || st.isEmpty() ? "" : "\n" + st);
     }
     private void refreshUpdateStatusView() {
@@ -2600,7 +3355,7 @@ public class MainActivity extends Activity {
     private void checkForUpdates(final boolean manual) {
         if (updateChecking || exiting || isFinishing()) return;
         updateChecking = true;
-        if (manual) toast("جارٍ التحقق من التحديثات...");
+        if (manual) toast(Lang.s("جارٍ التحقق من التحديثات..."));
         io.execute(new Runnable() {
             @Override public void run() {
                 try {
@@ -2612,16 +3367,16 @@ public class MainActivity extends Activity {
                             if (exiting || isFinishing()) return;
                             if (info.versionCode > current) {
                                 Updater.recordCheck(MainActivity.this,
-                                        "يتوفر تحديث جديد: إصدار " + info.versionName
+                                        Lang.s("يتوفر تحديث جديد: إصدار ") + info.versionName
                                                 + (info.releaseDate.isEmpty() ? "" : " (" + info.releaseDate + ")"));
                                 refreshUpdateStatusView();
                                 if (manual || !Updater.isSuppressed(MainActivity.this, info))
                                     showUpdateDialog(info);
                             } else {
                                 Updater.recordCheck(MainActivity.this,
-                                        "أنت على أحدث إصدار (" + Updater.currentVersionName(MainActivity.this) + ")");
+                                        Lang.s("أنت على أحدث إصدار (") + Updater.currentVersionName(MainActivity.this) + ")");
                                 refreshUpdateStatusView();
-                                if (manual) toast("أنت على أحدث إصدار: "
+                                if (manual) toast(Lang.s("أنت على أحدث إصدار: ")
                                         + Updater.currentVersionName(MainActivity.this));
                             }
                         }
@@ -2631,10 +3386,10 @@ public class MainActivity extends Activity {
                         @Override public void run() {
                             updateChecking = false;
                             Updater.recordCheck(MainActivity.this,
-                                    "تعذّر التحقق من التحديثات؛ تحقق من اتصال الإنترنت وحاول مجددًا");
+                                    Lang.s("تعذّر التحقق من التحديثات؛ تحقق من اتصال الإنترنت وحاول مجددًا"));
                             refreshUpdateStatusView();
                             if (manual && !exiting)
-                                toast("تعذّر التحقق من التحديثات؛ تحقق من اتصال الإنترنت وحاول مجددًا");
+                                toast(Lang.s("تعذّر التحقق من التحديثات؛ تحقق من اتصال الإنترنت وحاول مجددًا"));
                         }
                     });
                 }
@@ -2655,50 +3410,52 @@ public class MainActivity extends Activity {
 
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundResource(R.drawable.hero_bg);
-        frame.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        frame.setLayoutDirection(Lang.rtl(this) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         frame.addView(new OrnamentView(this), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         LinearLayout col = Ui.column(this);
         col.setGravity(Gravity.CENTER_HORIZONTAL);
-        col.setPadding(Ui.dp(this, 34), Ui.dp(this, 18), Ui.dp(this, 34), Ui.dp(this, 18));
+        if (phoneMode) col.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
+        else col.setPadding(Ui.dp(this, 34), Ui.dp(this, 18), Ui.dp(this, 34), Ui.dp(this, 18));
+        int updLogoW = phoneMode ? 104 : 150;
         LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(
-                Ui.dp(this, 150), Ui.dp(this, 150 * 7 / 15));
+                Ui.dp(this, updLogoW), Ui.dp(this, updLogoW * 7 / 15));
         logoLp.gravity = Gravity.CENTER_HORIZONTAL;
-        col.addView(Ui.logo(this, 150), logoLp);
+        col.addView(Ui.logo(this, updLogoW), logoLp);
 
-        TextView title = Ui.text(this, "يتوفر تحديث جديد", 22, Ui.GOLD, true);
+        TextView title = Ui.text(this, Lang.s("يتوفر تحديث جديد"), phoneMode ? 18 : 22, Ui.GOLD, true);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
         col.addView(title);
 
         StringBuilder sub = new StringBuilder();
-        sub.append("إصدار ").append(info.versionName)
-           .append("  •  إصدارك الحالي ").append(Updater.currentVersionName(this));
+        sub.append(Lang.s("إصدار ")).append(info.versionName)
+           .append(Lang.s("  •  إصدارك الحالي ")).append(Updater.currentVersionName(this));
         if (!info.releaseDate.isEmpty()) sub.append("  •  ").append(info.releaseDate);
-        if (info.mandatory) sub.append("\nهذا تحديث حماية إجباري: حدّث الآن للاستمرار");
+        if (info.mandatory) sub.append(Lang.s("\nهذا تحديث حماية إجباري: حدّث الآن للاستمرار"));
         TextView subView = Ui.text(this, sub.toString(), 15, Ui.TEXT, true);
         subView.setGravity(Gravity.CENTER);
         col.addView(subView);
-        if (info.notesAr != null && !info.notesAr.isEmpty()) {
-            TextView notes = Ui.text(this, info.notesAr, 14, Ui.MUTED, false);
+        if (info.notes() != null && !info.notes().isEmpty()) {
+            TextView notes = Ui.text(this, info.notes(), 14, Ui.MUTED, false);
             notes.setGravity(Gravity.CENTER);
             notes.setPadding(0, Ui.dp(this, 4), 0, 0);
             col.addView(notes);
         }
 
-        TextView changesTitle = Ui.text(this, "جميع الإضافات والمميزات في هذا التحديث:", 15, Ui.GOLD, true);
+        TextView changesTitle = Ui.text(this, Lang.s("جميع الإضافات والمميزات في هذا التحديث:"), 15, Ui.GOLD, true);
         changesTitle.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 4));
         col.addView(changesTitle);
         ScrollView changesScroll = new ScrollView(this);
         changesScroll.setBackgroundResource(R.drawable.scroll_focus_bg);
         changesScroll.setFocusable(true);
-        changesScroll.setFocusableInTouchMode(true);
+        changesScroll.setFocusableInTouchMode(!phoneMode);
         LinearLayout changes = Ui.column(this);
-        if (info.changelogAr.isEmpty()) {
-            changes.addView(Ui.text(this, "• تحسينات وإصلاحات عامة", 14, Ui.TEXT, false));
+        if (info.changelog().isEmpty()) {
+            changes.addView(Ui.text(this, Lang.s("• تحسينات وإصلاحات عامة"), 14, Ui.TEXT, false));
         } else {
-            for (String item : info.changelogAr) {
+            for (String item : info.changelog()) {
                 TextView t = Ui.text(this, "• " + item, 14, Ui.TEXT, false);
                 t.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
                 changes.addView(t);
@@ -2721,12 +3478,12 @@ public class MainActivity extends Activity {
 
         LinearLayout buttons = Ui.row(this);
         buttons.setGravity(Gravity.CENTER);
-        final Button updateNow = Ui.button(this, "تحديث الآن", 13);
-        final Button later = Ui.button(this, "لاحقًا", 13);
-        final Button skip = Ui.button(this, "تخطي هذا الإصدار", 13);
-        final Button cancelDownload = Ui.button(this, "إلغاء التنزيل", 13);
+        final Button updateNow = Ui.button(this, Lang.s("تحديث الآن"), 13);
+        final Button later = Ui.button(this, Lang.s("لاحقًا"), 13);
+        final Button skip = Ui.button(this, Lang.s("تخطي هذا الإصدار"), 13);
+        final Button cancelDownload = Ui.button(this, Lang.s("إلغاء التنزيل"), 13);
         cancelDownload.setVisibility(View.GONE);
-        final Button openInstallSettings = Ui.button(this, "فتح إعداد السماح بالتثبيت", 13);
+        final Button openInstallSettings = Ui.button(this, Lang.s("فتح إعداد السماح بالتثبيت"), 13);
         openInstallSettings.setVisibility(View.GONE);
 
         later.setOnClickListener(new View.OnClickListener() {
@@ -2738,7 +3495,7 @@ public class MainActivity extends Activity {
         skip.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Updater.setSkippedVersion(MainActivity.this, info.versionCode);
-                toast("لن تظهر نافذة هذا الإصدار تلقائيًا؛ يمكنك التحقق يدويًا من الإعدادات");
+                toast(Lang.s("لن تظهر نافذة هذا الإصدار تلقائيًا؛ يمكنك التحقق يدويًا من الإعدادات"));
                 if (updateDialog != null) updateDialog.dismiss();
             }
         });
@@ -2748,7 +3505,7 @@ public class MainActivity extends Activity {
         openInstallSettings.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 try { startActivity(Updater.unknownSourcesSettingsIntent(MainActivity.this)); }
-                catch (Exception e) { toast("تعذّر فتح إعداد التثبيت على هذا الرسيفر"); }
+                catch (Exception e) { toast(Lang.s("تعذّر فتح إعداد التثبيت على هذا الرسيفر")); }
             }
         });
         updateNow.setOnClickListener(new View.OnClickListener() {
@@ -2756,7 +3513,7 @@ public class MainActivity extends Activity {
                 if (updateDownloading) return;
                 if (!Updater.canInstall(MainActivity.this)) {
                     progressText.setVisibility(View.VISIBLE);
-                    progressText.setText("يلزم السماح لهذا التطبيق بتثبيت التطبيقات: افتح الإعداد، فعّل السماح، ثم ارجع واضغط «تحديث الآن»");
+                    progressText.setText(Lang.s("يلزم السماح لهذا التطبيق بتثبيت التطبيقات: افتح الإعداد، فعّل السماح، ثم ارجع واضغط «تحديث الآن»"));
                     openInstallSettings.setVisibility(View.VISIBLE);
                     openInstallSettings.requestFocus();
                     return;
@@ -2837,7 +3594,7 @@ public class MainActivity extends Activity {
         progressBar.setVisibility(View.VISIBLE);
         progressBar.setProgress(0);
         progressText.setVisibility(View.VISIBLE);
-        progressText.setText("جارٍ تنزيل التحديث... 0%");
+        progressText.setText(Lang.s("جارٍ تنزيل التحديث... 0%"));
         io.execute(new Runnable() {
             @Override public void run() {
                 try {
@@ -2850,7 +3607,7 @@ public class MainActivity extends Activity {
                                             ui.post(new Runnable() {
                                                 @Override public void run() {
                                                     progressBar.setProgress(percent);
-                                                    progressText.setText("جارٍ تنزيل التحديث... " + percent + "%");
+                                                    progressText.setText(Lang.s("جارٍ تنزيل التحديث... ") + percent + "%");
                                                 }
                                             });
                                         }
@@ -2859,7 +3616,7 @@ public class MainActivity extends Activity {
                         @Override public void run() {
                             updateDownloading = false;
                             progressBar.setProgress(100);
-                            progressText.setText("اكتمل التنزيل والتحقق؛ سيفتح مثبّت أندرويد الآن");
+                            progressText.setText(Lang.s("اكتمل التنزيل والتحقق؛ سيفتح مثبّت أندرويد الآن"));
                             cancelDownload.setVisibility(View.GONE);
                             try {
                                 Player.stopAll();
@@ -2867,7 +3624,7 @@ public class MainActivity extends Activity {
                                 Updater.launchInstaller(MainActivity.this, apk);
                                 if (updateDialog != null) updateDialog.dismiss();
                             } catch (Exception e) {
-                                progressText.setText("تعذّر فتح مثبّت التطبيقات على هذا الرسيفر");
+                                progressText.setText(Lang.s("تعذّر فتح مثبّت التطبيقات على هذا الرسيفر"));
                                 updateNow.setEnabled(true); later.setEnabled(true); skip.setEnabled(true);
                             }
                         }
@@ -2879,9 +3636,9 @@ public class MainActivity extends Activity {
                             cancelDownload.setVisibility(View.GONE);
                             updateNow.setEnabled(true); later.setEnabled(true); skip.setEnabled(true);
                             if ("cancelled".equals(e.getMessage())) {
-                                progressText.setText("أُلغي تنزيل التحديث");
+                                progressText.setText(Lang.s("أُلغي تنزيل التحديث"));
                             } else {
-                                progressText.setText("تعذّر تنزيل التحديث؛ تحقق من اتصال الإنترنت وحاول مجددًا");
+                                progressText.setText(Lang.s("تعذّر تنزيل التحديث؛ تحقق من اتصال الإنترنت وحاول مجددًا"));
                             }
                         }
                     });
@@ -2895,11 +3652,11 @@ public class MainActivity extends Activity {
         TextView name = Ui.text(this, label, 15, Ui.TEXT, true);
         final TextView val = Ui.text(this, Prayer.formatClock(hour, minute), 16, Ui.GOLD, true);
         val.setGravity(Gravity.CENTER);
-        Button minus = Ui.button(this, "- 30 دقيقة", 13);
+        Button minus = Ui.button(this, Lang.s("- 30 دقيقة"), 13);
         minus.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { adjustTime(hourKey, minKey, hour, minute, -30, val); }
         });
-        Button plus = Ui.button(this, "+ 30 دقيقة", 13);
+        Button plus = Ui.button(this, Lang.s("+ 30 دقيقة"), 13);
         plus.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { adjustTime(hourKey, minKey, hour, minute, 30, val); }
         });

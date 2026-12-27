@@ -98,7 +98,7 @@ public final class Prayer {
     public static String format(double fractionalHour) {
         int mins = (int) Math.round(fixHour(fractionalHour) * 60.0) % (24 * 60);
         int h = mins / 60, m = mins % 60;
-        String suffix = h < 12 ? "ص" : "م";
+        String suffix = h < 12 ? Lang.s("ص") : Lang.s("م");
         int h12 = h % 12; if (h12 == 0) h12 = 12;
         return h12 + ":" + (m < 10 ? "0" : "") + m + " " + suffix;
     }

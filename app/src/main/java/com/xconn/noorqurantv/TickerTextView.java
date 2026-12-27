@@ -33,10 +33,12 @@ public class TickerTextView extends View {
 
     public TickerTextView(Context ctx, float sp, int color) {
         super(ctx);
-        paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp,
+        // v1.10.4: popup dua/verse ticker in Amiri Quran (mushaf face),
+        // +15% because its glyphs sit small in the thin strip.
+        paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp * 1.15f,
                 ctx.getResources().getDisplayMetrics()));
         paint.setColor(color);
-        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTypeface(Fonts.quranBold(ctx));
         paint.setShadowLayer(3f, 0f, 1f, 0xCC000000);
         speedPxPerSec = Ui.dp(ctx, 70);
     }
@@ -75,8 +77,11 @@ public class TickerTextView extends View {
         int w = getWidth();
         int h = getHeight();
         if (w <= 0) return;
-        Paint.FontMetrics fm = paint.getFontMetrics();
-        float baseline = h / 2f - (fm.ascent + fm.descent) / 2f;
+        // Amiri Quran's font metrics are far taller than its glyphs,
+        // so centre visually (~0.35em below middle) instead of by
+        // ascent/descent, which would push the text down and clip
+        // tashkeel in the thin strip.
+        float baseline = h / 2f + paint.getTextSize() * 0.35f;
         int pad = Ui.dp(getContext(), 10);
         float avail = w - pad * 2;
         if (textWidth <= avail) {

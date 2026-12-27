@@ -32,7 +32,8 @@ public final class PopupStrip {
                                     String openLabel, final Actions actions) {
         int opacity = Prefs.popupOpacity(ctx); // 30..100, default 55 (very faint)
         FrameLayout frame = new FrameLayout(ctx);
-        frame.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        Lang.code(ctx);
+        frame.setLayoutDirection(Lang.rtl(ctx) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         frame.setBackgroundColor(Color.argb(opacity * 255 / 100, 4, 4, 4));
         frame.setMinimumHeight(Ui.dp(ctx, HEIGHT_DP));
 
@@ -111,7 +112,7 @@ public final class PopupStrip {
     public static String openLabelFor(Context ctx, String action) {
         if (action == null || action.isEmpty()) return null;
         if (action.startsWith("live")) return Lang.t(ctx, "watch_prayer");
-        if ("ramadan".equals(action)) return "فتح العد التنازلي";
+        if ("ramadan".equals(action)) return Lang.s("فتح العد التنازلي");
         if (action.startsWith("hisn")) return Lang.t(ctx, "open_hisn");
         return Lang.t(ctx, "open_adhkar");
     }

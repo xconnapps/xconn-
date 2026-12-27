@@ -49,9 +49,9 @@ public final class GateMonitor {
     /** General result only: no identity values or marker names. */
     public static String summaryArabic(Context ctx) {
         long startup = sp(ctx).getLong("gate_mon_startup_ms", -1);
-        return "الحالة: مدعوم ✓"
-                + "\nالفئة: متاح للجميع على جميع الأجهزة"
-                + "\nزمن بدء التشغيل حتى الواجهة: "
-                + (startup < 0 ? "يُقاس عند التشغيل التالي" : startup + "ms");
+        return Lang.s("الحالة: مدعوم ✓")
+                + Lang.s("\nالفئة: متاح للجميع على جميع الأجهزة")
+                + Lang.s("\nزمن بدء التشغيل حتى الواجهة: ")
+                + (startup < 0 ? Lang.s("يُقاس عند التشغيل التالي") : startup + "ms");
     }
 }

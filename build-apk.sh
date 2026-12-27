@@ -21,10 +21,11 @@ done
 echo "== aapt2 link =="
 "$BT/aapt2" link \
   --manifest app/src/main/AndroidManifest.xml \
+  -A app/src/main/assets \
   -I "$ANDROID_JAR" \
   --java "$OUT/gen" \
   --min-sdk-version 21 --target-sdk-version 34 \
-  --version-code 17 --version-name 1.10.3 \
+  --version-code 18 --version-name 1.10.4 \
   -o "$OUT/unsigned.apk" \
   "$OUT"/compiled-res/*.flat
 
