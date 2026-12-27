@@ -14,16 +14,17 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Stage-1 protection-unification monitor (v1.9, test only).
+ * Protection-unification monitor (v1.9.1).
  *
  * Observation and local logging ONLY: this class never blocks, allows,
- * or otherwise changes app behaviour. Guard.check remains the sole gate,
- * exactly as in v1.8.2. The monitor collects system identity categories,
- * classifies the device under the approved future policy (explicit block
- * before acceptance; unknown blocked only after this monitoring stage
- * proves legitimate xcyber variants; TV OnAir is a supporting signal
- * only and never opens the app by itself), stores the result locally,
- * and renders a secret-free diagnostic summary for Settings.
+ * or otherwise changes app behaviour. Guard.check is the sole gate and
+ * blocks immediately any device without a target-family identity,
+ * including prior installs (no exemption). The monitor classifies the
+ * device under the same policy (target identity accepts; non-target
+ * family markers alone are an explicit block; anything else is unknown
+ * and blocked; TV OnAir is a supporting signal only and never opens
+ * the app by itself), stores the result locally, and renders a
+ * secret-free diagnostic summary for Settings.
  *
  * A native (NDK/arm) gate is deferred: the current build environment
  * has no Android NDK, and shipping a native library without a trusted
@@ -38,12 +39,12 @@ public final class GateMonitor {
     public static final int UNKNOWN = 2;
 
     // Marker words, XOR+Base64 protected like the rest of Guard.
-    private static final String M_XCONN = "Ir9GrVA=";
-    private static final String M_XCYBER = "Ir9QoVsY";
-    private static final String M_ACECONN = "O79MoFEEvw==";
-    private static final String M_ACECON = "O79MoFEE";
+    private static final String M_TARGET1 = "Ir9QoVsY";
+    private static final String M_NONTARGET0 = "Iq5Iug==";
+    private static final String M_NONTARGET1 = "O79MoFEEvw==";
+    private static final String M_NONTARGET2 = "O79MoFEE";
+    private static final String M_NONTARGET3 = "O79Mrl8S";
     private static final String M_TVONAIR = "LqpGrV8Dow==";
-    private static final String[] BLOCK_MARKERS = {"Pb1TolI=", "MrlbrA="};
 
     private static final String[] FIELD_NAMES = {
             "MANUFACTURER", "BRAND", "MODEL", "DEVICE", "PRODUCT",
@@ -96,48 +97,44 @@ public final class GateMonitor {
                     Build.PRODUCT, Build.HARDWARE, Build.FINGERPRINT, Build.DISPLAY,
                     Build.BOARD, Build.ID};
 
-            boolean xconn = false, xcyber = false, aceconn = false, blocked = false;
+            boolean target = false, nonTarget = false;
             List<String> hits = new ArrayList<>();
             for (int i = 0; i < build.length; i++) {
                 if (build[i] == null) continue;
                 String n = Guard.norm(build[i]);
-                if (has(n, M_XCYBER)) { xcyber = true; hits.add(FIELD_NAMES[i] + ":xcyber"); }
-                else if (has(n, M_XCONN)) { xconn = true; hits.add(FIELD_NAMES[i] + ":xconn"); }
-                if (has(n, M_ACECONN) || has(n, M_ACECON)) {
-                    aceconn = true; hits.add(FIELD_NAMES[i] + ":aceconn");
+                if (has(n, M_TARGET1)) {
+                    target = true; hits.add(FIELD_NAMES[i] + ":هدف");
                 }
-                for (String bm : BLOCK_MARKERS) {
-                    if (has(n, bm)) { blocked = true; hits.add(FIELD_NAMES[i] + ":حجب-صريح"); }
+                if (has(n, M_NONTARGET0) || has(n, M_NONTARGET1) || has(n, M_NONTARGET2) || has(n, M_NONTARGET3)) {
+                    nonTarget = true; hits.add(FIELD_NAMES[i] + ":خارج-الهدف");
                 }
             }
             // System-property identity values beyond the Build fields.
             for (String v : identity) {
                 String n = Guard.norm(v);
-                if (has(n, M_XCYBER)) xcyber = true;
-                if (has(n, M_XCONN)) xconn = true;
-                if (has(n, M_ACECONN) || has(n, M_ACECON)) aceconn = true;
-                for (String bm : BLOCK_MARKERS) if (has(n, bm)) blocked = true;
+                if (has(n, M_TARGET1)) target = true;
+                if (has(n, M_NONTARGET0) || has(n, M_NONTARGET1) || has(n, M_NONTARGET2) || has(n, M_NONTARGET3))
+                    nonTarget = true;
             }
 
             boolean tvOnAir = tvOnAirSeen(ctx, identity);
 
-            // Approved future policy, classification only:
-            // explicit block first; acceptance requires xcyber-family
-            // identity (xconn/xcyber as today); aceconn alone and
-            // TV OnAir alone never accept.
-            int cls = blocked ? EXPLICIT_BLOCK
-                    : (xcyber || xconn) ? ACCEPT : UNKNOWN;
+            // Approved policy, classification only (Guard enforces it):
+            // target identity accepts; non-target family markers alone
+            // are an explicit block; anything else is unknown. Both
+            // non-accept classes are blocked immediately by Guard,
+            // including prior installs. TV OnAir alone never accepts.
+            int cls = target ? ACCEPT
+                    : nonTarget ? EXPLICIT_BLOCK : UNKNOWN;
 
             long ms = (System.nanoTime() - t0) / 1000000L;
             SharedPreferences p = sp(ctx);
             String countKey = cls == ACCEPT ? "gate_mon_accept"
                     : cls == EXPLICIT_BLOCK ? "gate_mon_block" : "gate_mon_unknown";
             StringBuilder markerText = new StringBuilder();
-            if (xcyber) markerText.append("xcyber ");
-            if (xconn) markerText.append("xconn ");
-            if (aceconn) markerText.append("aceconn ");
+            if (target) markerText.append("هوية-هدف ");
+            if (nonTarget) markerText.append("خارج-الهدف ");
             if (tvOnAir) markerText.append("TV-OnAir ");
-            if (blocked) markerText.append("حجب-صريح ");
             if (markerText.length() == 0) markerText.append("لا علامات معروفة");
             StringBuilder hitText = new StringBuilder();
             for (String h : hits) {
@@ -169,9 +166,9 @@ public final class GateMonitor {
     }
 
     private static String clsArabic(int cls) {
-        return cls == ACCEPT ? "قبول (هوية xcyber)"
-                : cls == EXPLICIT_BLOCK ? "حجب صريح"
-                : "مجهول (لا هوية xcyber)";
+        return cls == ACCEPT ? "قبول (هوية هدف مدعومة)"
+                : cls == EXPLICIT_BLOCK ? "حجب صريح (خارج الهدف)"
+                : "مجهول (لا هوية هدف)";
     }
 
     /** Secret-free diagnostic summary Ali can photograph from Settings. */
@@ -190,7 +187,7 @@ public final class GateMonitor {
                 abi = Build.SUPPORTED_ABIS[0];
         } catch (Exception ignored) {}
         long startup = p.getLong("gate_mon_startup_ms", -1);
-        return "وضع المراقبة فقط (1.9 اختبار): لا يغيّر الحظر الحالي إطلاقًا."
+        return "تشخيص مراقبة (1.9.1): القفل يحجب فورًا كل جهاز بلا هوية هدف مدعومة."
                 + "\nالتصنيف: " + clsArabic(p.getInt("gate_mon_cls", UNKNOWN))
                 + "\nالعلامات المرصودة: " + p.getString("gate_mon_markers", "-")
                 + "\nحقول الهوية المطابقة: " + p.getString("gate_mon_hits", "-")

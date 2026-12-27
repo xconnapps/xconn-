@@ -119,12 +119,15 @@ public final class Guard {
         return out;
     }
 
+    /**
+     * Target identity only (v1.9.1): the two encrypted target-family
+     * markers. Brand alone, non-target family markers, and unknown
+     * devices are blocked immediately, with no prior-install exemption.
+     */
     public static boolean deviceAllowed() {
-        String kw1 = norm(s("Ir9GrVA="));
-        String kw2 = norm(s("Ir9QoVsY"));
+        String kw1 = norm(s("Ir9QoVsY"));
         for (String v : identityValues()) {
-            String n = norm(v);
-            if (n.contains(kw1) || n.contains(kw2)) return true;
+            if (norm(v).contains(kw1)) return true;
         }
         return false;
     }
@@ -220,7 +223,7 @@ public final class Guard {
         llp.gravity = Gravity.CENTER_HORIZONTAL;
         card.addView(logo, llp);
 
-        TextView title = Ui.text(act, "هذا التطبيق خاص برسيفر xconn xcyber", 26, Ui.GOLD, true);
+        TextView title = Ui.text(act, "هذا التطبيق خاص برسيفرات xconn المدعومة", 26, Ui.GOLD, true);
         title.setGravity(Gravity.CENTER);
         card.addView(title, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(act, 10)));
@@ -228,8 +231,8 @@ public final class Guard {
         String msg = reason == BLOCK_SIGNATURE
                 ? "تم رصد تعديل على ملف التطبيق أو توقيع غير رسمي، فتوقف التشغيل حمايةً للبرنامج."
                 : reason == BLOCK_ENVIRONMENT
-                ? "لا يعمل هذا التطبيق على المحاكيات أو بيئات التطوير؛ شغّله على رسيفر xconn xcyber الأصلي."
-                : "هذا الجهاز غير مدعوم. التطبيق مخصص حصريًا لرسيفر xconn xcyber ولا يعمل على أجهزة أخرى.";
+                ? "لا يعمل هذا التطبيق على المحاكيات أو بيئات التطوير؛ شغّله على رسيفر xconn المدعوم الأصلي."
+                : "هذا الجهاز غير مدعوم. التطبيق مخصص حصريًا لرسيفرات xconn المدعومة ولا يعمل على أجهزة أخرى.";
         TextView body = Ui.text(act, msg, 17, Ui.TEXT, false);
         body.setGravity(Gravity.CENTER);
         card.addView(body, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -241,7 +244,7 @@ public final class Guard {
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(act, 8)));
 
         TextView hint = Ui.text(act,
-                "إن كان جهازك رسيفر xconn xcyber فعلًا وظهرت هذه الشاشة، صوّر معلومات الجهاز أعلاه وأرسلها للمطوّر.",
+                "إن كان جهازك رسيفر xconn مدعومًا فعلًا وظهرت هذه الشاشة، صوّر معلومات الجهاز أعلاه وأرسلها للمطوّر.",
                 13, Ui.MUTED, false);
         hint.setGravity(Gravity.CENTER);
         card.addView(hint, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,

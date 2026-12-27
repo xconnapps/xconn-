@@ -14,6 +14,10 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.Manifest;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.text.Editable;
@@ -58,6 +62,10 @@ public class MainActivity extends Activity {
     private TextView headerSub;
     private ScrollView scroll;
     private final Handler ui = new Handler(Looper.getMainLooper());
+    private SpeechRecognizer speechRecognizer;
+    private EditText voiceTarget;
+    private Runnable voiceConfirm;
+    private static final int REQ_RECORD_AUDIO = 42;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private List<Api.Recitation> recitations;
     private boolean recitationsLoading = false;
@@ -113,7 +121,7 @@ public class MainActivity extends Activity {
         long gateT0 = System.nanoTime();
         int gate = Guard.check(this);
         long gateMs = (System.nanoTime() - gateT0) / 1000000L;
-        // Stage-1 monitor (v1.9 test): observation/logging only,
+        // Protection monitor (v1.9.1): observation/logging only,
         // never changes the gate decision above.
         GateMonitor.run(this, gateMs);
         if (gate != Guard.OK) { setContentView(Guard.blockView(this, gate)); return; }
@@ -172,7 +180,106 @@ public class MainActivity extends Activity {
         }
     }
 
-    @Override protected void onDestroy() { ui.removeCallbacksAndMessages(null); Player.setListener(null); io.shutdownNow(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        if (speechRecognizer != null) { try { speechRecognizer.destroy(); } catch (Exception ignored) {} speechRecognizer = null; }
+        ui.removeCallbacksAndMessages(null); Player.setListener(null); io.shutdownNow(); super.onDestroy();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_RECORD_AUDIO) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startVoiceSearch();
+            } else {
+                toast("لم يتم منح إذن الميكروفون؛ يمكنك استخدام الكيبورد للبحث");
+            }
+        }
+    }
+
+    /** Voice + in-app keyboard buttons under a search field (v1.10). */
+    private void addSearchTools(final EditText box, final Runnable confirm) {
+        LinearLayout tools = Ui.row(this);
+        Button voice = Ui.button(this, "🎤 بحث صوتي", 13);
+        voice.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                voiceTarget = box; voiceConfirm = confirm;
+                if (Build.VERSION.SDK_INT >= 23
+                        && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    try { requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO); }
+                    catch (Exception e) { toast("تعذّر طلب إذن الميكروفون؛ استخدم الكيبورد للبحث"); }
+                } else startVoiceSearch();
+            }
+        });
+        final LinearLayout keyboard = TvKeyboard.create(this, box, confirm);
+        keyboard.setVisibility(View.GONE);
+        Button kb = Ui.button(this, "⌨ كيبورد عربي / English", 13);
+        kb.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean show = keyboard.getVisibility() != View.VISIBLE;
+                keyboard.setVisibility(show ? View.VISIBLE : View.GONE);
+                if (show && keyboard.getChildCount() > 0) keyboard.requestFocus();
+            }
+        });
+        tools.addView(voice, Ui.weightLp(1, Ui.dp(this, 6)));
+        tools.addView(kb, Ui.weightLp(1, Ui.dp(this, 6)));
+        content.addView(tools);
+        content.addView(keyboard);
+    }
+
+    private void startVoiceSearch() {
+        if (voiceTarget == null) return;
+        boolean available = false;
+        try { available = SpeechRecognizer.isRecognitionAvailable(this); } catch (Exception ignored) {}
+        if (!available) {
+            toast("خدمة التعرف على الصوت غير متوفرة على هذا الرسيفر؛ استخدم الكيبورد للبحث");
+            return;
+        }
+        try {
+            if (speechRecognizer != null) { speechRecognizer.destroy(); speechRecognizer = null; }
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle params) { toast("تحدث الآن..."); }
+                @Override public void onBeginningOfSpeech() {}
+                @Override public void onRmsChanged(float rmsdB) {}
+                @Override public void onBufferReceived(byte[] buffer) {}
+                @Override public void onEndOfSpeech() {}
+                @Override public void onError(int error) {
+                    String msg;
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)
+                        msg = "لم يتم منح إذن الميكروفون؛ يمكنك استخدام الكيبورد للبحث";
+                    else if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                        msg = "لم أسمع كلمة واضحة؛ حاول مرة أخرى أو استخدم الكيبورد";
+                    else if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT)
+                        msg = "تعذّر البحث الصوتي؛ تحقق من الإنترنت أو استخدم الكيبورد";
+                    else
+                        msg = "خدمة التعرف على الصوت غير متاحة الآن؛ استخدم الكيبورد للبحث";
+                    toast(msg);
+                }
+                @Override public void onResults(Bundle results) {
+                    java.util.ArrayList<String> matches =
+                            results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (matches != null && !matches.isEmpty() && voiceTarget != null) {
+                        voiceTarget.setText(matches.get(0));
+                        voiceTarget.setSelection(voiceTarget.getText().length());
+                        if (voiceConfirm != null) voiceConfirm.run();
+                    } else toast("لم أسمع كلمة واضحة؛ حاول مرة أخرى أو استخدم الكيبورد");
+                }
+                @Override public void onPartialResults(Bundle partialResults) {}
+                @Override public void onEvent(int eventType, Bundle params) {}
+            });
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            String lang = Lang.code(this);
+            String speechLang = Lang.EN.equals(lang) ? "en-US" : Lang.FR.equals(lang) ? "fr-FR" : "ar-SA";
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLang);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, speechLang);
+            intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
+            speechRecognizer.startListening(intent);
+        } catch (Exception e) {
+            toast("خدمة التعرف على الصوت غير متوفرة على هذا الرسيفر؛ استخدم الكيبورد للبحث");
+        }
+    }
 
     // ---------- shell ----------
     private void buildShell() {
@@ -800,6 +907,9 @@ public class MainActivity extends Activity {
         row.addView(search, Ui.weightLp(3, Ui.dp(this, 6)));
         row.addView(go, Ui.weightLp(1, Ui.dp(this, 6)));
         content.addView(row);
+        addSearchTools(search, new Runnable() {
+            @Override public void run() { screenRecitersRefresh(search.getText().toString()); }
+        });
         final LinearLayout holder = Ui.column(this);
         holder.setTag("reciterHolder");
         content.addView(holder);
@@ -1350,6 +1460,7 @@ public class MainActivity extends Activity {
         e.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         e.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 12));
         e.setSingleLine(true);
+        e.setShowSoftInputOnFocus(false);
         return e;
     }
     private void screenSearch() {
@@ -1362,9 +1473,13 @@ public class MainActivity extends Activity {
         row.addView(go, Ui.weightLp(1, Ui.dp(this, 6)));
         content.addView(row);
         final LinearLayout results = Ui.column(this);
+        final Runnable doSearch = new Runnable() {
+            @Override public void run() { runSearch(box.getText().toString().trim(), results); }
+        };
+        addSearchTools(box, doSearch);
         content.addView(results);
         go.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { runSearch(box.getText().toString().trim(), results); }
+            @Override public void onClick(View v) { doSearch.run(); }
         });
         loadRecitations(null);
     }
@@ -1679,6 +1794,11 @@ public class MainActivity extends Activity {
         row.addView(box, Ui.weightLp(3, Ui.dp(this, 6)));
         row.addView(go, Ui.weightLp(1, Ui.dp(this, 6)));
         content.addView(row);
+        addSearchTools(box, new Runnable() {
+            @Override public void run() {
+                content.removeAllViews(); currentScreen = "hisn"; screenHisn(box.getText().toString());
+            }
+        });
         final LinearLayout holder = Ui.column(this);
         content.addView(holder);
         if (hisnChapters != null) { fillHisnChapters(holder, filter); return; }
@@ -1848,6 +1968,11 @@ public class MainActivity extends Activity {
         row.addView(box, Ui.weightLp(3, Ui.dp(this, 6)));
         row.addView(go, Ui.weightLp(1, Ui.dp(this, 6)));
         content.addView(row);
+        addSearchTools(box, new Runnable() {
+            @Override public void run() {
+                content.removeAllViews(); currentScreen = "city"; screenCity(box.getText().toString());
+            }
+        });
         String q = Api.normalize(filter);
         GridLayout g = grid(5);
         for (final Data.City c : Data.cities()) {
@@ -1949,11 +2074,11 @@ public class MainActivity extends Activity {
         content.addView(muted("حركة بطيئة خفيفة للزخارف الإسلامية الذهبية على الخلفية السوداء؛ عطّلها إن لاحظت بطئًا على الرسيفر."));
         content.addView(heading("معلومات الجهاز"));
         content.addView(body(Guard.deviceInfoArabic(this)));
-        content.addView(muted("التطبيق مخصص حصريًا لرسيفر xconn xcyber؛ إن ظهرت شاشة الحظر على رسيفرك الأصلي فصوّر هذه المعلومات وأرسلها للمطوّر."));
+        content.addView(muted("التطبيق مخصص حصريًا لرسيفرات xconn المدعومة؛ إن ظهرت شاشة الحظر على رسيفرك الأصلي فصوّر هذه المعلومات وأرسلها للمطوّر."));
         content.addView(heading("تشخيص بوابة الحماية (مراقبة)"));
         content.addView(body(GateMonitor.summaryArabic(this)));
-        content.addView(muted("نسخة 1.9 للاختبار: طبقة مراقبة وتسجيل فقط ضمن خطة توحيد الحماية، "
-                + "لا تحجب ولا تفتح شيئًا؛ صوّر هذا الملخص وأرسله للمطوّر لإثبات متغيرات الرسيفر الشرعية."));
+        content.addView(muted("نسخة 1.9.1: طبقة مراقبة وتسجيل ضمن خطة توحيد الحماية، "
+                + "والقفل يحجب فورًا كل جهاز بلا هوية هدف مدعومة؛ صوّر هذا الملخص وأرسله للمطوّر."));
         content.addView(heading("التحديثات"));
         content.addView(body("الإصدار الحالي: " + Updater.currentVersionName(this)
                 + " (" + Updater.currentVersionCode(this) + ")"));
@@ -2520,7 +2645,7 @@ public class MainActivity extends Activity {
         sub.append("إصدار ").append(info.versionName)
            .append("  •  إصدارك الحالي ").append(Updater.currentVersionName(this));
         if (!info.releaseDate.isEmpty()) sub.append("  •  ").append(info.releaseDate);
-        if (info.mandatory) sub.append("\nهذا تحديث مهم يُنصح بتثبيته الآن");
+        if (info.mandatory) sub.append("\nهذا تحديث حماية إجباري: حدّث الآن للاستمرار");
         TextView subView = Ui.text(this, sub.toString(), 15, Ui.TEXT, true);
         subView.setGravity(Gravity.CENTER);
         col.addView(subView);
@@ -2610,9 +2735,11 @@ public class MainActivity extends Activity {
         });
         // RTL row: «تحديث الآن» first (right), then لاحقًا / تخطي.
         buttons.addView(updateNow, new LinearLayout.LayoutParams(Ui.dp(this, 200), Ui.dp(this, 54)));
-        LinearLayout.LayoutParams laterLp = new LinearLayout.LayoutParams(Ui.dp(this, 160), Ui.dp(this, 54));
-        laterLp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
-        buttons.addView(later, laterLp);
+        if (!info.mandatory) {
+            LinearLayout.LayoutParams laterLp = new LinearLayout.LayoutParams(Ui.dp(this, 160), Ui.dp(this, 54));
+            laterLp.setMargins(Ui.dp(this, 8), 0, Ui.dp(this, 8), 0);
+            buttons.addView(later, laterLp);
+        }
         if (!info.mandatory)
             buttons.addView(skip, new LinearLayout.LayoutParams(Ui.dp(this, 210), Ui.dp(this, 54)));
         col.addView(buttons);
@@ -2630,7 +2757,7 @@ public class MainActivity extends Activity {
         updateDialog = new Dialog(this);
         updateDialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         updateDialog.setContentView(frame);
-        updateDialog.setCancelable(true);
+        updateDialog.setCancelable(!info.mandatory);
         updateDialog.setCanceledOnTouchOutside(false);
         if (updateDialog.getWindow() != null) {
             updateDialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -2645,6 +2772,10 @@ public class MainActivity extends Activity {
                 if (event.getAction() == KeyEvent.ACTION_DOWN
                         && (keyCode == KeyEvent.KEYCODE_BACK
                         || keyCode == KeyEvent.KEYCODE_ESCAPE)) {
+                    if (info.mandatory) {
+                        if (updateDownloading) updateDownloadCancelled.set(true);
+                        return true;
+                    }
                     if (updateDownloading) updateDownloadCancelled.set(true);
                     else Updater.snooze(MainActivity.this, info.versionCode);
                     d.dismiss();
