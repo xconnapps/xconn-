@@ -30,10 +30,26 @@ public final class TvKeyboard {
         {"z","x","c","v","b","n","m","-","'"},
     };
 
-    /** Builds the keyboard panel bound to {@code box}; confirm runs on بحث/تأكيد. */
-    public static LinearLayout create(final Activity act, final EditText box, final Runnable confirm) {
+    /** Focuses the first key of a panel built by {@link #create}. */
+    public static void focusFirstKey(final View panel) {
+        panel.post(new Runnable() {
+            @Override public void run() {
+                View first = panel.findViewWithTag("kbFirstKey");
+                if (first != null) first.requestFocus();
+            }
+        });
+    }
+
+    /** Builds the keyboard panel bound to {@code box}; confirm runs on بحث/تأكيد.
+     *  {@code returnFocus} regains D-pad focus when إغلاق is pressed. */
+    public static LinearLayout create(final Activity act, final EditText box,
+                                      final Runnable confirm, final View returnFocus) {
         final LinearLayout panel = Ui.panel(act, false);
         panel.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        // The panel itself must never take focus: on TV firmware a focused
+        // container traps D-pad navigation and no key appears selected.
+        panel.setFocusable(false);
+        panel.setDescendantFocusability(LinearLayout.FOCUS_AFTER_DESCENDANTS);
         final boolean[] arabic = {Lang.rtl(act)};
         final boolean[] caps = {false};
         final LinearLayout keysHolder = Ui.column(act);
@@ -45,12 +61,15 @@ public final class TvKeyboard {
             @Override public void run() {
                 keysHolder.removeAllViews();
                 String[][] rows = arabic[0] ? AR : EN;
+                boolean firstKey = true;
                 for (String[] rowKeys : rows) {
                     LinearLayout row = Ui.row(act);
                     row.setLayoutDirection(arabic[0] ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
                     for (final String k : rowKeys) {
                         final String label = (!arabic[0] && caps[0]) ? k.toUpperCase() : k;
                         Button b = Ui.button(act, label, 15);
+                        b.setFocusableInTouchMode(false);
+                        if (firstKey) { b.setTag("kbFirstKey"); firstKey = false; }
                         b.setMinHeight(Ui.dp(act, 40));
                         b.setMinimumHeight(Ui.dp(act, 40));
                         b.setOnClickListener(new View.OnClickListener() {
@@ -63,13 +82,21 @@ public final class TvKeyboard {
                 // Control row
                 LinearLayout ctrl = Ui.row(act);
                 ctrl.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-                ctrl.addView(ctrlBtn(act, arabic[0] ? "English" : "عربي", new View.OnClickListener() {
-                    @Override public void onClick(View v) { arabic[0] = !arabic[0]; rebuild[0].run(); }
-                }), Ui.weightLp(2, Ui.dp(act, 2)));
+                Button langBtn = ctrlBtn(act, arabic[0] ? "English" : "عربي", new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        arabic[0] = !arabic[0]; rebuild[0].run(); refocus(panel, "kbLang");
+                    }
+                });
+                langBtn.setTag("kbLang");
+                ctrl.addView(langBtn, Ui.weightLp(2, Ui.dp(act, 2)));
                 if (!arabic[0]) {
-                    ctrl.addView(ctrlBtn(act, caps[0] ? "abc" : "ABC", new View.OnClickListener() {
-                        @Override public void onClick(View v) { caps[0] = !caps[0]; rebuild[0].run(); }
-                    }), Ui.weightLp(1, Ui.dp(act, 2)));
+                    Button capsBtn = ctrlBtn(act, caps[0] ? "abc" : "ABC", new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            caps[0] = !caps[0]; rebuild[0].run(); refocus(panel, "kbCaps");
+                        }
+                    });
+                    capsBtn.setTag("kbCaps");
+                    ctrl.addView(capsBtn, Ui.weightLp(1, Ui.dp(act, 2)));
                 }
                 ctrl.addView(ctrlBtn(act, "مسافة", new View.OnClickListener() {
                     @Override public void onClick(View v) { insert(box, " "); }
@@ -93,7 +120,10 @@ public final class TvKeyboard {
                     }
                 }), Ui.weightLp(2, Ui.dp(act, 2)));
                 ctrl.addView(ctrlBtn(act, "إغلاق", new View.OnClickListener() {
-                    @Override public void onClick(View v) { panel.setVisibility(View.GONE); }
+                    @Override public void onClick(View v) {
+                        panel.setVisibility(View.GONE);
+                        if (returnFocus != null) returnFocus.requestFocus();
+                    }
                 }), Ui.weightLp(1, Ui.dp(act, 2)));
                 keysHolder.addView(ctrl);
             }
@@ -102,8 +132,19 @@ public final class TvKeyboard {
         return panel;
     }
 
+    /** Rebuilds destroy the focused button; put focus back on its successor. */
+    private static void refocus(final View panel, final String tag) {
+        panel.post(new Runnable() {
+            @Override public void run() {
+                View v = panel.findViewWithTag(tag);
+                if (v != null) v.requestFocus();
+            }
+        });
+    }
+
     private static Button ctrlBtn(Activity act, String label, View.OnClickListener l) {
         Button b = Ui.button(act, label, 13);
+        b.setFocusableInTouchMode(false);
         b.setMinHeight(Ui.dp(act, 40));
         b.setMinimumHeight(Ui.dp(act, 40));
         b.setGravity(Gravity.CENTER);

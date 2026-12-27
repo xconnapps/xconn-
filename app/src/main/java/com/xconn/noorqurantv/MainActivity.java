@@ -210,14 +210,44 @@ public class MainActivity extends Activity {
                 } else startVoiceSearch();
             }
         });
-        final LinearLayout keyboard = TvKeyboard.create(this, box, confirm);
+        final Button kb = Ui.button(this, "⌨ كيبورد عربي / English", 13);
+        final LinearLayout keyboard = TvKeyboard.create(this, box, confirm, kb);
         keyboard.setVisibility(View.GONE);
-        Button kb = Ui.button(this, "⌨ كيبورد عربي / English", 13);
+        final Runnable openKeyboard = new Runnable() {
+            @Override public void run() {
+                keyboard.setVisibility(View.VISIBLE);
+                // Focus the first key (not the panel) and scroll the
+                // panel into view: it opens below the fold on TV.
+                TvKeyboard.focusFirstKey(keyboard);
+                keyboard.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (scroll != null)
+                            scroll.smoothScrollTo(0, Math.max(0, keyboard.getTop() - Ui.dp(MainActivity.this, 8)));
+                    }
+                }, 80);
+            }
+        };
         kb.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                boolean show = keyboard.getVisibility() != View.VISIBLE;
-                keyboard.setVisibility(show ? View.VISIBLE : View.GONE);
-                if (show && keyboard.getChildCount() > 0) keyboard.requestFocus();
+                if (keyboard.getVisibility() == View.VISIBLE) keyboard.setVisibility(View.GONE);
+                else openKeyboard.run();
+            }
+        });
+        // Pressing OK on the search box itself opens the in-app keyboard
+        // directly (Hassan's report); no need to navigate to the kb button.
+        box.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openKeyboard.run(); }
+        });
+        box.setOnKeyListener(new View.OnKeyListener() {
+            @Override public boolean onKey(View v, int keyCode, android.view.KeyEvent event) {
+                if (event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                        && (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                        || keyCode == android.view.KeyEvent.KEYCODE_ENTER
+                        || keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                    openKeyboard.run();
+                    return true;
+                }
+                return false;
             }
         });
         tools.addView(voice, Ui.weightLp(1, Ui.dp(this, 6)));
