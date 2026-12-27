@@ -109,8 +109,20 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        final long startNs = System.nanoTime();
+        long gateT0 = System.nanoTime();
         int gate = Guard.check(this);
+        long gateMs = (System.nanoTime() - gateT0) / 1000000L;
+        // Stage-1 monitor (v1.9 test): observation/logging only,
+        // never changes the gate decision above.
+        GateMonitor.run(this, gateMs);
         if (gate != Guard.OK) { setContentView(Guard.blockView(this, gate)); return; }
+        ui.post(new Runnable() {
+            @Override public void run() {
+                GateMonitor.recordStartup(MainActivity.this,
+                        (System.nanoTime() - startNs) / 1000000L);
+            }
+        });
         buildShell();
         Player.setListener(new Player.Listener() {
             @Override public void onStateChanged() { ui.post(new Runnable() { @Override public void run() { refreshPlayerBar(); refreshPlayerScreen(); } }); }
@@ -1938,6 +1950,10 @@ public class MainActivity extends Activity {
         content.addView(heading("معلومات الجهاز"));
         content.addView(body(Guard.deviceInfoArabic(this)));
         content.addView(muted("التطبيق مخصص حصريًا لرسيفر xconn xcyber؛ إن ظهرت شاشة الحظر على رسيفرك الأصلي فصوّر هذه المعلومات وأرسلها للمطوّر."));
+        content.addView(heading("تشخيص بوابة الحماية (مراقبة)"));
+        content.addView(body(GateMonitor.summaryArabic(this)));
+        content.addView(muted("نسخة 1.9 للاختبار: طبقة مراقبة وتسجيل فقط ضمن خطة توحيد الحماية، "
+                + "لا تحجب ولا تفتح شيئًا؛ صوّر هذا الملخص وأرسله للمطوّر لإثبات متغيرات الرسيفر الشرعية."));
         content.addView(heading("التحديثات"));
         content.addView(body("الإصدار الحالي: " + Updater.currentVersionName(this)
                 + " (" + Updater.currentVersionCode(this) + ")"));
