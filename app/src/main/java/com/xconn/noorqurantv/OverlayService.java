@@ -12,7 +12,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
-/** Small wide top strip above other apps when SYSTEM_ALERT_WINDOW is granted. */
+/** Faint news-ticker bar at the very top above other apps (SYSTEM_ALERT_WINDOW). */
 public class OverlayService extends Service {
     private WindowManager wm;
     private View root;
@@ -21,6 +21,7 @@ public class OverlayService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!Guard.allowed(this)) { stopSelf(); return START_NOT_STICKY; }
         String title = intent != null ? intent.getStringExtra("title") : null;
         final String body = intent != null ? intent.getStringExtra("body") : null;
         final String type = intent != null ? intent.getStringExtra("type") : null;
@@ -33,19 +34,14 @@ public class OverlayService extends Service {
         remove();
         try {
             wm = (WindowManager) getSystemService(WINDOW_SERVICE);
-            String openLabel = (action == null || action.isEmpty()) ? null
-                    : ("ramadan".equals(action) ? "فتح العد التنازلي"
-                    : (action.startsWith("hisn") ? "فتح حصن المسلم" : "فتح الأذكار"));
+            String openLabel = PopupStrip.openLabelFor(this, action);
             FrameLayout strip = PopupStrip.build(this, fTitle, fBody, openLabel, new PopupStrip.Actions() {
                 @Override public void onClose() { stopSelf(); }
-                @Override public void onSnooze() {
-                    Scheduler.snooze(OverlayService.this, type, fTitle, fBody, action, openItem, audioUrl, ttsText, 10);
-                    stopSelf();
-                }
                 @Override public void onOpen() {
                     try {
                         Intent i = new Intent(OverlayService.this, MainActivity.class);
-                        i.putExtra("open_screen", "ramadan".equals(action) ? "ramadan" : "adhkar");
+                        i.putExtra("open_screen", action != null && action.startsWith("live") ? "live"
+                                : "ramadan".equals(action) ? "ramadan" : "adhkar");
                         i.putExtra("open_item", openItem);
                         i.putExtra("open_category", action);
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -69,14 +65,14 @@ public class OverlayService extends Service {
             int typeWin = Build.VERSION.SDK_INT >= 26
                     ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                     : WindowManager.LayoutParams.TYPE_PHONE;
+            // News-ticker bar (v1.8.1): thin, faint, full width, very top.
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.MATCH_PARENT, Ui.dp(this, PopupStrip.HEIGHT_DP),
                     typeWin, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                     PixelFormat.TRANSLUCENT);
-            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            lp.gravity = Gravity.TOP;
             lp.x = 0;
-            lp.y = Ui.dp(this, 10);
-            lp.horizontalMargin = 0.02f;
+            lp.y = 0;
             root = strip;
             wm.addView(root, lp);
             PopupAudio.play(this, audioUrl, ttsText);

@@ -92,7 +92,7 @@ public final class Api {
         while ((line = br.readLine()) != null) sb.append(line);
         br.close(); conn.disconnect();
         if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
-        return sb.toString();
+        return sb.toString().replace("\uFEFF", "");
     }
 
     private static String cachedGet(Context ctx, String cacheName, String url, long maxAgeMs) throws Exception {
@@ -122,7 +122,7 @@ public final class Api {
     /** MP3Quran API v4 recitations catalogue (cached 24h). */
     public static List<Recitation> recitations(Context ctx) throws Exception {
         String body = cachedGet(ctx, "recitations.json",
-                "https://api.mp3quran.net/v4/recitations?locale=ar&all=true", 24L * 3600 * 1000);
+                Guard.mp3Base() + "/recitations?locale=ar&all=true", 24L * 3600 * 1000);
         JSONObject root = new JSONObject(body);
         JSONArray data = root.getJSONArray("data");
         List<Recitation> out = new ArrayList<>();
@@ -156,7 +156,7 @@ public final class Api {
     /** Quran.com public API: Uthmani text of a surah. Returns list of verse texts. */
     public static List<String> surahText(Context ctx, int surah) throws Exception {
         String body = cachedGet(ctx, "surah_" + surah + ".json",
-                "https://api.quran.com/api/v4/quran/verses/uthmani?chapter_number=" + surah,
+                Guard.quranBase() + "/quran/verses/uthmani?chapter_number=" + surah,
                 30L * 24 * 3600 * 1000);
         JSONObject root = new JSONObject(body);
         JSONArray verses = root.getJSONArray("verses");
@@ -172,7 +172,7 @@ public final class Api {
 
     /** Quran.com search. Note: language=ar returns 204; language=en works with Arabic queries. */
     public static List<VerseHit> searchVerses(String query) throws Exception {
-        String url = "https://api.quran.com/api/v4/search?q=" + URLEncoder.encode(query, "UTF-8")
+        String url = Guard.quranBase() + "/search?q=" + URLEncoder.encode(query, "UTF-8")
                 + "&size=20&language=en";
         String body = httpGet(url);
         List<VerseHit> out = new ArrayList<>();
@@ -210,7 +210,7 @@ public final class Api {
         int page = 1;
         while (page > 0 && page <= 20) {
             String body = cachedGet(ctx, "words_" + surah + "_" + page + ".json",
-                    "https://api.quran.com/api/v4/verses/by_chapter/" + surah
+                    Guard.quranBase() + "/verses/by_chapter/" + surah
                             + "?words=true&word_fields=text_uthmani&per_page=50&page=" + page,
                     30L * 24 * 3600 * 1000);
             JSONObject root = new JSONObject(body);
@@ -241,7 +241,7 @@ public final class Api {
     /** MP3Quran v4 word timings: [[ayah, word, startMs, endMs, occurrence], ...] */
     public static List<Timing> wordTimings(Context ctx, String recitationCode, int surah) throws Exception {
         String body = cachedGet(ctx, "wt_" + sanitize(recitationCode) + "_" + surah + ".json",
-                "https://api.mp3quran.net/v4/recitations/" + recitationCode + "/surahs/" + surah + "/word-timings",
+                Guard.mp3Base() + "/recitations/" + recitationCode + "/surahs/" + surah + "/word-timings",
                 30L * 24 * 3600 * 1000);
         JSONObject data = new JSONObject(body).getJSONObject("data");
         JSONArray words = data.getJSONArray("words");
@@ -259,7 +259,7 @@ public final class Api {
     /** MP3Quran v4 ayah timings: [[ayah, startMs, endMs], ...] (ayah 0 = intro/basmala) */
     public static List<Timing> ayahTimings(Context ctx, String recitationCode, int surah) throws Exception {
         String body = cachedGet(ctx, "at_" + sanitize(recitationCode) + "_" + surah + ".json",
-                "https://api.mp3quran.net/v4/recitations/" + recitationCode + "/surahs/" + surah + "/ayah-timings",
+                Guard.mp3Base() + "/recitations/" + recitationCode + "/surahs/" + surah + "/ayah-timings",
                 30L * 24 * 3600 * 1000);
         JSONObject data = new JSONObject(body).getJSONObject("data");
         JSONArray ayahs = data.getJSONArray("ayahs");
@@ -288,7 +288,7 @@ public final class Api {
     public static final class AdhkarItem {
         public int number, repeat = 1;
         public int chapterId;
-        public String text, reference, audioUrl, chapterTitle;
+        public String text, reference, audioUrl, chapterTitle, translation;
     }
 
     // ---------- Hisn al-Muslim (official hisnmuslim.com API) ----------
@@ -303,7 +303,7 @@ public final class Api {
 
     public static List<HisnChapter> hisnIndex(Context ctx) throws Exception {
         String body = cachedGet(ctx, "hisn_index.json",
-                "https://www.hisnmuslim.com/api/ar/husn_ar.json", 7L * 24 * 3600 * 1000);
+                Guard.hisnBase() + "/husn_ar.json", 7L * 24 * 3600 * 1000);
         JSONObject root = new JSONObject(body);
         JSONArray arr = null;
         java.util.Iterator<String> keys = root.keys();
@@ -330,7 +330,7 @@ public final class Api {
     /** One Hisn chapter's items from the official source (cached 7 days). */
     public static List<AdhkarItem> hisnChapterItems(Context ctx, int chapterId) throws Exception {
         String body = cachedGet(ctx, "adhkar_hisn_" + chapterId + ".json",
-                "https://www.hisnmuslim.com/api/ar/" + chapterId + ".json", 7L * 24 * 3600 * 1000);
+                Guard.hisnBase() + "/" + chapterId + ".json", 7L * 24 * 3600 * 1000);
         JSONObject root = new JSONObject(body);
         JSONArray arr = null; String title = "";
         java.util.Iterator<String> keys = root.keys();
@@ -398,7 +398,7 @@ public final class Api {
     public static List<AdhkarItem> adhkarChapter(Context ctx, int chapter) throws Exception {
         try {
             String body = cachedGet(ctx, "adhkar_mumin_" + chapter + ".json",
-                    "https://mumin.online/api/v1/duas/" + chapter + ".json", 7L * 24 * 3600 * 1000);
+                    Guard.muminBase() + "/" + chapter + ".json", 7L * 24 * 3600 * 1000);
             JSONObject root = new JSONObject(body);
             JSONArray duas = root.getJSONArray("duas");
             List<AdhkarItem> out = new ArrayList<>();
@@ -418,7 +418,7 @@ public final class Api {
             // Official Hisn al-Muslim fallback (combined morning/evening = 27, after prayer = 25, sleep = 28)
             int hisnChapter = chapter == 28 || chapter == 29 ? (chapter == 29 ? 28 : 27) : chapter;
             String body = cachedGet(ctx, "adhkar_hisn_" + hisnChapter + ".json",
-                    "https://www.hisnmuslim.com/api/ar/" + hisnChapter + ".json", 7L * 24 * 3600 * 1000);
+                    Guard.hisnBase() + "/" + hisnChapter + ".json", 7L * 24 * 3600 * 1000);
             JSONObject root = new JSONObject(body);
             JSONArray arr = null;
             java.util.Iterator<String> keys = root.keys();
@@ -441,5 +441,137 @@ public final class Api {
             }
             return out;
         }
+    }
+
+    // ---------- v1.8: IP city, translations, audio robustness ----------
+    public static final class IpCity {
+        public Data.City city;
+        public String source;
+    }
+
+    /** Detect city from internet IP geolocation (multiple HTTPS fallbacks). */
+    public static IpCity ipCity() throws Exception {
+        String[][] endpoints = {
+            {Guard.ipGeo1(), "خدمة تحديد موقع 1"},
+            {Guard.ipGeo2(), "خدمة تحديد موقع 2"},
+            {Guard.ipGeo3(), "خدمة تحديد موقع 3"}
+        };
+        Exception last = null;
+        for (String[] ep : endpoints) {
+            try {
+                JSONObject o = new JSONObject(httpGet(ep[0]));
+                if (o.has("success") && !o.optBoolean("success", true)) continue;
+                if (o.optBoolean("error", false)) continue;
+                String city = o.optString("city").trim();
+                String country = o.optString("country_name", o.optString("country")).trim();
+                double lat = o.optDouble("latitude", Double.NaN);
+                double lon = o.optDouble("longitude", Double.NaN);
+                String tz = "";
+                Object tzObj = o.opt("timezone");
+                if (tzObj instanceof JSONObject) tz = ((JSONObject) tzObj).optString("id");
+                else if (tzObj != null) tz = tzObj.toString();
+                if (city.isEmpty() || Double.isNaN(lat) || Double.isNaN(lon)) continue;
+                if (tz == null || tz.isEmpty()) tz = java.util.TimeZone.getDefault().getID();
+                IpCity r = new IpCity();
+                r.city = new Data.City(city, country.isEmpty() ? "-" : country, lat, lon, tz);
+                r.source = ep[1];
+                return r;
+            } catch (Exception e) { last = e; }
+        }
+        throw last != null ? last : new Exception("ip geo failed");
+    }
+
+    /** Ayah translations for a surah (Quran.com; en=20 Saheeh, fr=31 Hamidullah). */
+    public static List<String> surahTranslation(Context ctx, int surah, int resourceId) throws Exception {
+        String body = cachedGet(ctx, "trans_" + resourceId + "_" + surah + ".json",
+                Guard.quranBase() + "/quran/translations/" + resourceId + "?chapter_number=" + surah,
+                30L * 24 * 3600 * 1000);
+        JSONArray arr = new JSONObject(body).getJSONArray("translations");
+        List<String> out = new ArrayList<>();
+        for (int i = 0; i < arr.length(); i++) {
+            String t = arr.getJSONObject(i).optString("text");
+            t = t.replaceAll("<[^>]+>", "").trim();
+            out.add(t);
+        }
+        return out;
+    }
+
+    /**
+     * English Hisn translations by item ID (official /api/en; French is not
+     * published by hisnmuslim.com, so fr falls back to English text labelled
+     * as such in the UI report). Returns id -> translated text.
+     */
+    public static java.util.Map<Integer, String> hisnTranslations(Context ctx, int chapterId) {
+        java.util.Map<Integer, String> out = new java.util.HashMap<>();
+        try {
+            String base = Guard.hisnBase();
+            String enBase = base.endsWith("/ar") ? base.substring(0, base.length() - 3) + "/en" : base;
+            String body = cachedGet(ctx, "hisn_en_" + chapterId + ".json",
+                    enBase + "/" + chapterId + ".json", 7L * 24 * 3600 * 1000);
+            JSONObject root = new JSONObject(body.replace("\uFEFF", ""));
+            java.util.Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                Object v = root.opt(keys.next());
+                if (v instanceof JSONArray) {
+                    JSONArray arr = (JSONArray) v;
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject o = arr.getJSONObject(i);
+                        String tr = o.optString("TRANSLATED_TEXT").trim();
+                        if (!tr.isEmpty()) out.put(o.optInt("ID", 0), tr);
+                    }
+                    break;
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    /** HTTP status check for an audio URL (Hisn test reporting). */
+    public static String audioStatus(String url) {
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setRequestMethod("GET");
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android TV) XconnNoorQuranTV");
+            conn.setRequestProperty("Range", "bytes=0-1023");
+            int code = conn.getResponseCode();
+            String type = conn.getContentType();
+            conn.disconnect();
+            return "HTTP " + code + (type != null ? " - " + type : "");
+        } catch (Exception e) {
+            return "خطأ: " + e.getMessage();
+        }
+    }
+
+    /**
+     * Download a short adhkar MP3 into cache and return the local file path.
+     * Playing a local file avoids MediaPlayer streaming failures on some
+     * receiver firmwares (redirects / slow prepare / cleartext rules).
+     */
+    public static String downloadAudioToCache(Context ctx, String url) throws Exception {
+        File dir = new File(ctx.getCacheDir(), "audio");
+        if (!dir.exists()) dir.mkdirs();
+        String name = Integer.toHexString(url.hashCode()) + ".mp3";
+        File f = new File(dir, name);
+        if (f.exists() && f.length() > 4096) return f.getAbsolutePath();
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(30000);
+        conn.setInstanceFollowRedirects(true);
+        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android TV) XconnNoorQuranTV");
+        int code = conn.getResponseCode();
+        if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+        InputStream in = conn.getInputStream();
+        File tmp = new File(dir, name + ".part");
+        FileOutputStream fos = new FileOutputStream(tmp);
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+        fos.close(); in.close(); conn.disconnect();
+        if (tmp.length() <= 4096) { tmp.delete(); throw new Exception("audio too small"); }
+        if (f.exists()) f.delete();
+        if (!tmp.renameTo(f)) throw new Exception("cache rename failed");
+        return f.getAbsolutePath();
     }
 }

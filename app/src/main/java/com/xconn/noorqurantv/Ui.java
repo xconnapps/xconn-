@@ -30,7 +30,8 @@ public final class Ui {
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
         t.setTextColor(color);
         t.setGravity(Gravity.RIGHT);
-        t.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        t.setLayoutDirection(Lang.rtl(c) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        if (!Lang.rtl(c)) t.setGravity(Gravity.LEFT);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setLineSpacing(0, 1.15f);
         return t;
@@ -45,8 +46,10 @@ public final class Ui {
         b.setFocusable(true);
         b.setFocusableInTouchMode(true);
         b.setGravity(Gravity.CENTER);
-        b.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        b.setPadding(dp(c, 22), dp(c, 5), dp(c, 22), dp(c, 5));
+        b.setLayoutDirection(Lang.rtl(c) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        b.setPadding(dp(c, 10), dp(c, 3), dp(c, 10), dp(c, 3));
+        b.setMinHeight(dp(c, 34));
+        b.setMinimumHeight(dp(c, 34));
         b.setAllCaps(false);
         b.setElevation(dp(c, 2));
         b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
@@ -77,8 +80,9 @@ public final class Ui {
         return iv;
     }
     public static Button navButton(Context c, String s) {
-        Button b = button(c, s, 15);
-        b.setPadding(dp(c, 18), dp(c, 4), dp(c, 18), dp(c, 4));
+        Button b = button(c, s, 12);
+        b.setPadding(dp(c, 4), dp(c, 3), dp(c, 4), dp(c, 3));
+        b.setSingleLine(true);
         return b;
     }
     /** Small square xconn mark for popup strips / player bar. Size in dp. */
@@ -93,20 +97,20 @@ public final class Ui {
     public static LinearLayout panel(Context c, boolean hero) {
         LinearLayout l = column(c);
         l.setBackgroundResource(hero ? R.drawable.hero_bg : R.drawable.panel_bg);
-        l.setPadding(dp(c, 16), dp(c, 10), dp(c, 16), dp(c, 10));
+        l.setPadding(dp(c, 10), dp(c, 6), dp(c, 10), dp(c, 6));
         l.setElevation(dp(c, hero ? 8 : 4));
         return l;
     }
     public static LinearLayout column(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        l.setLayoutDirection(Lang.rtl(c) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         return l;
     }
     public static LinearLayout row(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.HORIZONTAL);
-        l.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        l.setLayoutDirection(Lang.rtl(c) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         return l;
     }
     public static LinearLayout.LayoutParams lp(int w, int h, int margin) {

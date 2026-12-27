@@ -1,7 +1,7 @@
 package com.xconn.noorqurantv;
 
 import android.content.Context;
-import android.text.TextUtils;
+import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -10,84 +10,109 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Small wide top strip for reminders (v1.3): black/gold strip framed by an
- * animated Islamic ornamental border (PopupBorderView), small xconn logo,
- * compact title/body and compact controls. Auto-dismiss is handled by the
- * caller (20 seconds by default).
- * Shared by OverlayService and PopupActivity so both look identical.
+ * News-ticker popup (v1.8.1): a thin, very faint full-width bar pinned
+ * to the very top of the screen, like a TV news channel ticker.
+ * Right end: small xconn logo + category chip (e.g. «حصن المسلم»).
+ * Middle: the dua/verse text scrolling horizontally (TickerTextView).
+ * Left end: tiny «إغلاق» (+ «فتح»/«مشاهدة الصلاة» where relevant).
+ * Thin gold ornamental lines top and bottom. Shared by OverlayService
+ * and PopupActivity so both look identical.
  */
 public final class PopupStrip {
     private PopupStrip() {}
 
     public interface Actions {
         void onClose();
-        void onSnooze();
         void onOpen(); // may be null label -> button hidden
     }
 
+    public static final int HEIGHT_DP = 52;
+
     public static FrameLayout build(Context ctx, String title, String body,
                                     String openLabel, final Actions actions) {
+        int opacity = Prefs.popupOpacity(ctx); // 30..100, default 55 (very faint)
         FrameLayout frame = new FrameLayout(ctx);
-        frame.setBackgroundResource(R.drawable.hero_bg);
-        // Popup transparency setting: background/border fade, text stays readable.
-        int opacity = Prefs.popupOpacity(ctx);
-        if (frame.getBackground() != null) {
-            android.graphics.drawable.Drawable bg = frame.getBackground().mutate();
-            bg.setAlpha(opacity * 255 / 100);
-            frame.setBackground(bg);
-        }
         frame.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-        OrnamentView orn = new OrnamentView(ctx);
-        orn.setAlpha(Math.max(0.35f, opacity / 100f));
-        frame.addView(orn, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        frame.setBackgroundColor(Color.argb(opacity * 255 / 100, 4, 4, 4));
+        frame.setMinimumHeight(Ui.dp(ctx, HEIGHT_DP));
 
+        LinearLayout col = Ui.column(ctx);
+        col.addView(goldLine(ctx, opacity));
         LinearLayout row = Ui.row(ctx);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(Ui.dp(ctx, 20), Ui.dp(ctx, 13), Ui.dp(ctx, 20), Ui.dp(ctx, 13));
+        row.setPadding(Ui.dp(ctx, 8), Ui.dp(ctx, 3), Ui.dp(ctx, 8), Ui.dp(ctx, 3));
 
-        row.addView(Ui.logoMark(ctx, 52));
-
-        LinearLayout texts = Ui.column(ctx);
-        texts.setPadding(Ui.dp(ctx, 6), 0, Ui.dp(ctx, 12), 0);
-        TextView t = Ui.text(ctx, title, 17, Ui.GOLD, true);
+        // Category chip: logo + title.
+        LinearLayout chip = Ui.row(ctx);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
+        chip.setBackgroundColor(Color.argb(170, 36, 28, 14));
+        chip.setPadding(Ui.dp(ctx, 7), Ui.dp(ctx, 3), Ui.dp(ctx, 7), Ui.dp(ctx, 3));
+        chip.addView(Ui.logoMark(ctx, 24));
+        TextView t = Ui.text(ctx, title, 12, Ui.GOLD, true);
         t.setSingleLine(true);
-        t.setEllipsize(TextUtils.TruncateAt.END);
-        texts.addView(t);
-        TextView b = Ui.text(ctx, body, 15, Ui.TEXT, false);
-        b.setMaxLines(2);
-        b.setEllipsize(TextUtils.TruncateAt.END);
-        texts.addView(b);
-        row.addView(texts, Ui.weightLp(1, 0));
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setMaxWidth(Ui.dp(ctx, 230));
+        t.setPadding(Ui.dp(ctx, 5), 0, Ui.dp(ctx, 2), 0);
+        chip.addView(t);
+        row.addView(chip);
+
+        // Scrolling ticker text.
+        TickerTextView ticker = new TickerTextView(ctx, 15, Ui.TEXT);
+        ticker.setSpeedDpPerSec(Prefs.tickerSpeedDp(ctx));
+        String text = body == null || body.trim().isEmpty() ? title : body;
+        ticker.setTickerText(text);
+        LinearLayout.LayoutParams tickerLp = new LinearLayout.LayoutParams(
+                0, Ui.dp(ctx, HEIGHT_DP - 14), 1f);
+        tickerLp.setMargins(Ui.dp(ctx, 6), 0, Ui.dp(ctx, 6), 0);
+        row.addView(ticker, tickerLp);
 
         if (openLabel != null && !openLabel.isEmpty()) {
-            Button open = Ui.button(ctx, openLabel, 14);
+            Button open = tinyButton(ctx, openLabel);
             open.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { actions.onOpen(); }
             });
-            row.addView(open, new LinearLayout.LayoutParams(Ui.dp(ctx, 150), Ui.dp(ctx, 46)));
+            row.addView(open);
         }
-        Button snooze = Ui.button(ctx, "بعد 10 دقائق", 14);
-        snooze.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { actions.onSnooze(); }
-        });
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(Ui.dp(ctx, 150), Ui.dp(ctx, 46));
-        sp.setMargins(Ui.dp(ctx, 6), 0, Ui.dp(ctx, 6), 0);
-        row.addView(snooze, sp);
-
-        Button close = Ui.button(ctx, "إغلاق", 14);
+        Button close = tinyButton(ctx, Lang.t(ctx, "close"));
         close.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { actions.onClose(); }
         });
-        row.addView(close, new LinearLayout.LayoutParams(Ui.dp(ctx, 120), Ui.dp(ctx, 46)));
+        row.addView(close);
 
-        frame.addView(row, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
-        // Animated ornamental border above everything (non-clickable).
-        PopupBorderView border = new PopupBorderView(ctx);
-        border.setAlpha(Math.max(0.55f, opacity / 100f));
-        frame.addView(border, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        col.addView(row, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, HEIGHT_DP - 4)));
+        col.addView(goldLine(ctx, opacity));
+        frame.addView(col, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, HEIGHT_DP)));
         return frame;
+    }
+
+    private static View goldLine(Context ctx, int opacity) {
+        View line = new View(ctx);
+        line.setBackgroundColor(Color.argb(Math.min(255, 90 + opacity * 3 / 2), 232, 201, 122));
+        line.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(2, Ui.dp(ctx, 2))));
+        return line;
+    }
+
+    private static Button tinyButton(Context ctx, String label) {
+        Button b = Ui.button(ctx, label, 11);
+        b.setMinHeight(Ui.dp(ctx, 30));
+        b.setMinimumHeight(Ui.dp(ctx, 30));
+        b.setPadding(Ui.dp(ctx, 9), Ui.dp(ctx, 1), Ui.dp(ctx, 9), Ui.dp(ctx, 1));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(ctx, 32));
+        lp.setMargins(Ui.dp(ctx, 2), 0, Ui.dp(ctx, 2), 0);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    /** Open/watch button label for a popup action, or null for close-only. */
+    public static String openLabelFor(Context ctx, String action) {
+        if (action == null || action.isEmpty()) return null;
+        if (action.startsWith("live")) return Lang.t(ctx, "watch_prayer");
+        if ("ramadan".equals(action)) return "فتح العد التنازلي";
+        if (action.startsWith("hisn")) return Lang.t(ctx, "open_hisn");
+        return Lang.t(ctx, "open_adhkar");
     }
 }

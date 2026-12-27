@@ -12,6 +12,7 @@ import android.provider.Settings;
 
 public class ReminderReceiver extends BroadcastReceiver {
     @Override public void onReceive(final Context ctx, Intent intent) {
+        if (!Guard.allowed(ctx)) return; // no popups/sound on unsupported devices
         final String type = intent.getStringExtra("type");
         String title = intent.getStringExtra("title");
         String body = intent.getStringExtra("body");
@@ -45,6 +46,12 @@ public class ReminderReceiver extends BroadcastReceiver {
                         item = it.number;
                         au = it.audioUrl;
                         tt = it.text;
+                        // Pre-download the short MP3 so playback starts
+                        // instantly and reliably on receiver firmware.
+                        if (au != null && !au.isEmpty()) {
+                            try { au = Api.downloadAudioToCache(ctx, au); }
+                            catch (Exception ignored) { /* keep streaming URL */ }
+                        }
                         Api.prefetchHisnNext(ctx);
                     } catch (Exception ignored) {
                         // Offline / source unavailable: built-in dua fallback.

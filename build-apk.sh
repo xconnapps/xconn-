@@ -24,7 +24,7 @@ echo "== aapt2 link =="
   -I "$ANDROID_JAR" \
   --java "$OUT/gen" \
   --min-sdk-version 21 --target-sdk-version 34 \
-  --version-code 7 --version-name 1.6 \
+  --version-code 11 --version-name 1.8.2 \
   -o "$OUT/unsigned.apk" \
   "$OUT"/compiled-res/*.flat
 
@@ -34,10 +34,14 @@ find app/src/main/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
   -bootclasspath "$ANDROID_JAR" \
   -d "$OUT/classes" @"$OUT/sources.txt"
 
-echo "== d8 =="
+echo "== r8 (obfuscate + shrink) =="
+# R8 ships inside build-tools' d8.jar, so no extra download is needed
+# locally or in CI. Rules keep manifest components; all other class,
+# method and field names are renamed.
 find "$OUT/classes" -name '*.class' > "$OUT/classes.txt"
-"$JAVA_HOME/bin/java" -Xmx512m -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 \
+"$JAVA_HOME/bin/java" -Xmx512m -cp "$BT/lib/d8.jar" com.android.tools.r8.R8 \
   --release --min-api 21 --lib "$ANDROID_JAR" \
+  --pg-conf app/proguard-rules.pro \
   --output "$OUT/dex" @"$OUT/classes.txt"
 
 echo "== package =="

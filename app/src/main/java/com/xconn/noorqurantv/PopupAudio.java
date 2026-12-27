@@ -28,6 +28,7 @@ public final class PopupAudio {
     private static AudioFocusRequest focusRequest;
     private static int generation = 0;
     private static float volume = 0.65f;
+    public static volatile String lastStatus = "";
 
     private static final AudioManager.OnAudioFocusChangeListener FOCUS =
             new AudioManager.OnAudioFocusChangeListener() {
@@ -125,7 +126,7 @@ public final class PopupAudio {
         } catch (Exception ignored) {}
     }
 
-    private static void playUrl(final Context ctx, String url, final String ttsText, final int gen) {
+    private static void playUrl(final Context ctx, final String url, final String ttsText, final int gen) {
         if (!requestFocus(ctx)) return;
         try {
             mp = new MediaPlayer();
@@ -138,11 +139,16 @@ public final class PopupAudio {
                 mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
             }
             mp.setVolume(volume, volume);
-            mp.setDataSource(url);
+            // Headers help some CDNs/firmwares that reject bare MediaPlayer.
+            java.util.Map<String, String> headers = new java.util.HashMap<>();
+            headers.put("User-Agent", "Mozilla/5.0 (Android TV) XconnNoorQuranTV");
+            try { mp.setDataSource(ctx, android.net.Uri.parse(url), headers); }
+            catch (Exception e) { mp.setDataSource(url); }
             mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(MediaPlayer p) {
                     synchronized (PopupAudio.class) {
                         if (gen != generation || p != mp) return;
+                        lastStatus = "يعمل الصوت الآن";
                         try { p.setVolume(volume, volume); p.start(); }
                         catch (Exception ignored) {}
                     }
@@ -157,13 +163,27 @@ public final class PopupAudio {
                 @Override public boolean onError(MediaPlayer p, int what, int extra) {
                     synchronized (PopupAudio.class) {
                         if (gen != generation) return true;
-                        // Network/source failure: silent text, TTS if we have text.
+                        // Streaming failed: download to cache and play the
+                        // local file (robust on receiver firmwares), else TTS.
                         if (mp != null) { try { mp.release(); } catch (Exception ignored) {} mp = null; }
-                        if (ttsText != null && !ttsText.trim().isEmpty()) {
-                            speak(ctx, ttsText.trim(), gen);
-                        } else {
-                            abandonFocus();
-                        }
+                        final String fUrl = url;
+                        new Thread(new Runnable() {
+                            @Override public void run() {
+                                String local = null;
+                                try { local = Api.downloadAudioToCache(ctx, fUrl); }
+                                catch (Exception ignored) {}
+                                synchronized (PopupAudio.class) {
+                                    if (gen != generation) return;
+                                    if (local != null) {
+                                        playUrl(ctx, local, ttsText, gen);
+                                    } else if (ttsText != null && !ttsText.trim().isEmpty()) {
+                                        speak(ctx, ttsText.trim(), gen);
+                                    } else {
+                                        abandonFocus();
+                                    }
+                                }
+                            }
+                        }).start();
                     }
                     return true;
                 }

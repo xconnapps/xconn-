@@ -81,6 +81,9 @@ public final class Player {
     public static int duration() { try { return mp != null ? mp.getDuration() : 0; } catch (Exception e) { return 0; } }
 
     public static void play(final Context ctx, Api.Recitation r, int surahNumber) {
+        play(ctx, r, surahNumber, 0);
+    }
+    public static void play(final Context ctx, Api.Recitation r, int surahNumber, final int startMs) {
         genericTitle = null; genericUrl = null; genericOnComplete = null;
         recitation = r; surah = surahNumber;
         release();
@@ -95,12 +98,18 @@ public final class Player {
                 @Override public void onPrepared(MediaPlayer p) {
                     if (p != mp) return; // stopped/replaced while preparing
                     preparing = false;
+                    if (startMs > 0) { try { p.seekTo(startMs); } catch (Exception ignored) {} }
                     p.start();
                     notifyState();
                 }
             });
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                @Override public void onCompletion(MediaPlayer p) { if (p == mp) next(ctx); }
+                @Override public void onCompletion(MediaPlayer p) {
+                    if (p == mp) {
+                        if (recitation != null) Prefs.clearResumePosition(ctx, recitation.code, surah);
+                        next(ctx);
+                    }
+                }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                 @Override public boolean onError(MediaPlayer p, int what, int extra) {
@@ -170,6 +179,19 @@ public final class Player {
         notifyState();
     }
 
+    /** Persist current recitation position for resume (v1.8). */
+    public static void savePosition(Context ctx) {
+        try {
+            if (ctx != null && recitation != null && surah > 0 && mp != null) {
+                int pos = mp.getCurrentPosition();
+                int dur = mp.getDuration();
+                if (pos > 15000 && (dur <= 0 || pos < dur - 15000))
+                    Prefs.setResumePosition(ctx, recitation.code, surah, pos);
+                else if (dur > 0 && pos >= dur - 15000)
+                    Prefs.clearResumePosition(ctx, recitation.code, surah);
+            }
+        } catch (Exception ignored) {}
+    }
     public static void toggle() {
         if (mp == null) return;
         try {

@@ -1,0 +1,103 @@
+package com.xconn.noorqurantv;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.SystemClock;
+import android.util.TypedValue;
+import android.view.View;
+
+/**
+ * News-ticker text (v1.8.1): a single line that scrolls horizontally
+ * like a TV news channel ticker. Arabic text travels rightwards
+ * (start of the sentence enters first, then the rest follows), holds
+ * briefly, and loops. Short text that fits is shown static, centred.
+ */
+public class TickerTextView extends View {
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Handler handler = new Handler();
+    private String text = "";
+    private float textWidth = 0;
+    private float speedPxPerSec;
+    private long startAt = 0;
+    private boolean running = false;
+
+    private final Runnable frame = new Runnable() {
+        @Override public void run() {
+            invalidate();
+            if (running) handler.postDelayed(this, 16);
+        }
+    };
+
+    public TickerTextView(Context ctx, float sp, int color) {
+        super(ctx);
+        paint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp,
+                ctx.getResources().getDisplayMetrics()));
+        paint.setColor(color);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setShadowLayer(3f, 0f, 1f, 0xCC000000);
+        speedPxPerSec = Ui.dp(ctx, 70);
+    }
+
+    public void setSpeedDpPerSec(int dpPerSec) {
+        speedPxPerSec = Ui.dp(getContext(), dpPerSec);
+        startAt = SystemClock.uptimeMillis();
+    }
+
+    public void setTickerText(String s) {
+        String v = s == null ? "" : s.replace('\n', ' ').trim();
+        if (v.equals(text)) return;
+        text = v;
+        textWidth = paint.measureText(text);
+        startAt = SystemClock.uptimeMillis();
+        invalidate();
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        running = true;
+        startAt = SystemClock.uptimeMillis();
+        handler.removeCallbacks(frame);
+        handler.post(frame);
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        running = false;
+        handler.removeCallbacks(frame);
+        super.onDetachedFromWindow();
+    }
+
+    @Override protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        if (text.isEmpty()) return;
+        int w = getWidth();
+        int h = getHeight();
+        if (w <= 0) return;
+        Paint.FontMetrics fm = paint.getFontMetrics();
+        float baseline = h / 2f - (fm.ascent + fm.descent) / 2f;
+        int pad = Ui.dp(getContext(), 10);
+        float avail = w - pad * 2;
+        if (textWidth <= avail) {
+            paint.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText(text, w / 2f, baseline, paint);
+            return;
+        }
+        // Scroll: hold, travel rightwards revealing the rest, hold, loop.
+        float distance = textWidth - avail + Ui.dp(getContext(), 70);
+        long travelMs = (long) (distance / Math.max(1f, speedPxPerSec) * 1000f);
+        long holdStart = 1000, holdEnd = 700;
+        long cycle = holdStart + travelMs + holdEnd;
+        long t = (SystemClock.uptimeMillis() - startAt) % Math.max(1, cycle);
+        float shift;
+        if (t < holdStart) shift = 0;
+        else if (t < holdStart + travelMs) shift = distance * (t - holdStart) / (float) travelMs;
+        else shift = distance;
+        paint.setTextAlign(Paint.Align.RIGHT);
+        canvas.save();
+        canvas.clipRect(0, 0, w, h);
+        canvas.drawText(text, w - pad + shift, baseline, paint);
+        canvas.restore();
+    }
+}

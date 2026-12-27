@@ -47,7 +47,7 @@ public final class Prefs {
     public static int duaMode(Context c) { return sp(c).getInt("dua_mode", 0); }
     public static int duaIntervalMin(Context c) {
         int v = sp(c).getInt("dua_interval_min", 30);
-        return (v == 10 || v == 15 || v == 30 || v == 60) ? v : 30;
+        return (v == 5 || v == 10 || v == 15 || v == 30 || v == 60) ? v : 30;
     }
     public static long duaIntervalNext(Context c) { return sp(c).getLong("dua_interval_next", 0); }
     public static void setDuaIntervalNext(Context c, long when) {
@@ -58,10 +58,20 @@ public final class Prefs {
         int v = sp(c).getInt("popup_duration_sec", 20);
         return (v == 10 || v == 20 || v == 30 || v == 60) ? v : 20;
     }
-    // Popup opacity percent 40..100, default 92.
+    // Ticker popup opacity percent 30..100, default 55 (very faint, v1.8.1).
+    // New key so the old 92% side-card default does not carry over.
     public static int popupOpacity(Context c) {
-        int v = sp(c).getInt("popup_opacity", 92);
-        return Math.max(40, Math.min(100, v));
+        int v = sp(c).getInt("popup_opacity_v2", 55);
+        return Math.max(30, Math.min(100, v));
+    }
+    // News-ticker scroll speed: 0 slow, 1 medium (default), 2 fast.
+    public static int tickerSpeedMode(Context c) {
+        int v = sp(c).getInt("ticker_speed_mode", 1);
+        return (v >= 0 && v <= 2) ? v : 1;
+    }
+    public static int tickerSpeedDp(Context c) {
+        int m = tickerSpeedMode(c);
+        return m == 0 ? 42 : m == 2 ? 115 : 72;
     }
     public static boolean ramadanOn(Context c) { return ramadanFreqMode(c) != 3; }
     // Ramadan popup frequency: 0 auto (smart), 1 daily at set time, 2 interval, 3 off.
@@ -108,6 +118,25 @@ public final class Prefs {
     public static void setWeatherStatus(Context c, String s) { sp(c).edit().putString("weather_status", s).apply(); }
     public static void setBool(Context c, String k, boolean v) { sp(c).edit().putBoolean(k, v).apply(); }
     public static void setInt(Context c, String k, int v) { sp(c).edit().putInt(k, v).apply(); }
+
+
+    // v1.8 additions
+    public static boolean makkahOn(Context c) { return sp(c).getBoolean("makkah_on", true); }
+    public static boolean madinahOn(Context c) { return sp(c).getBoolean("madinah_on", true); }
+    public static boolean verseDuaPopupOn(Context c) { return sp(c).getBoolean("verse_dua_popup_on", true); }
+    public static boolean miniPlayerOn(Context c) { return sp(c).getBoolean("mini_player_on", true); }
+    public static String citySource(Context c) { return sp(c).getString("city_source", ""); }
+    public static void setCitySource(Context c, String s) { sp(c).edit().putString("city_source", s).apply(); }
+    // Resume position per recitation+surah (ms), saved while playing.
+    public static int resumePosition(Context c, String code, int surah) {
+        return sp(c).getInt("resume_" + code + "_" + surah, 0);
+    }
+    public static void setResumePosition(Context c, String code, int surah, int ms) {
+        sp(c).edit().putInt("resume_" + code + "_" + surah, Math.max(0, ms)).apply();
+    }
+    public static void clearResumePosition(Context c, String code, int surah) {
+        sp(c).edit().remove("resume_" + code + "_" + surah).apply();
+    }
 
     public static Set<String> favorites(Context c) {
         return new LinkedHashSet<>(sp(c).getStringSet("favorites", new LinkedHashSet<String>()));

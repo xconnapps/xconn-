@@ -43,8 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class Updater {
     private Updater() {}
 
-    public static final String UPDATE_JSON_URL =
-            "https://raw.githubusercontent.com/xconnapps/xconn-/main/update.json";
+    public static final String UPDATE_JSON_URL = Guard.updateUrl();
     /** Auto-check at most once per this interval on launch. */
     public static final long AUTO_CHECK_INTERVAL_MS = 8L * 60 * 60 * 1000; // 8 hours
     /** «لاحقًا» snoozes the same version for a day (manual check overrides). */

@@ -18,6 +18,8 @@ public final class Scheduler {
     public static final String TYPE_ADHKAR_EVENING = "adhkar_evening";
     public static final String TYPE_DUA_INTERVAL = "dua_interval";
     public static final String TYPE_RAMADAN = "ramadan";
+    public static final String TYPE_MAKKAH = "makkah_prayer";
+    public static final String TYPE_MADINAH = "madinah_prayer";
 
     private static PendingIntent pending(Context ctx, int code, String type, String title, String body) {
         return pending(ctx, code, type, title, body, null);
@@ -81,6 +83,9 @@ public final class Scheduler {
         int day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
         return Data.DUAS[day % Data.DUAS.length];
     }
+    public static String[] verseDuaForSlot(long slot) {
+        return Data.VERSE_DUAS[(int) Math.abs(slot % Data.VERSE_DUAS.length)];
+    }
     public static String[] prayerDuaForToday() {
         int day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
         return Data.PRAYER_DUAS[day % Data.PRAYER_DUAS.length];
@@ -98,7 +103,8 @@ public final class Scheduler {
         if (Prefs.duaOn(ctx) && Prefs.duaMode(ctx) == 0) {
             // Body is a fallback; with Hisn rotation on, ReminderReceiver
             // fetches the next Hisn item at fire time (action "hisn").
-            String[] d = duaForToday();
+            String[] d = Prefs.verseDuaPopupOn(ctx) && Calendar.getInstance().get(Calendar.DAY_OF_YEAR) % 2 == 0
+                    ? verseDuaForSlot(Calendar.getInstance().get(Calendar.DAY_OF_YEAR)) : duaForToday();
             setAlarm(ctx, nextDaily(Prefs.duaHour(ctx), Prefs.duaMin(ctx)),
                     pending(ctx, 1002, TYPE_DUA, "دعاء وذكر", d[0] + "\n" + d[1],
                             Prefs.hisnPopupOn(ctx) ? "hisn" : "quranic"));
@@ -162,6 +168,33 @@ public final class Scheduler {
                 }
             }
         }
+        // Fixed Makkah + Madinah prayer reminders (v1.8), each toggleable.
+        scheduleFixedCity(ctx, Data.makkah(), Prefs.makkahOn(ctx), 2200, TYPE_MAKKAH, "live_makkah",
+                "مكة المكرمة");
+        scheduleFixedCity(ctx, Data.madinah(), Prefs.madinahOn(ctx), 2300, TYPE_MADINAH, "live_madinah",
+                "المدينة المنورة");
+    }
+
+    private static void scheduleFixedCity(Context ctx, Data.City fixed, boolean on,
+                                          int baseCode, String type, String action, String cityName) {
+        int[] prayers = {0, 2, 3, 4, 5};
+        for (int dayOffset = 0; dayOffset <= 1; dayOffset++) {
+            Calendar date = Calendar.getInstance(java.util.TimeZone.getTimeZone(fixed.tz));
+            date.add(Calendar.DAY_OF_MONTH, dayOffset);
+            for (int idx : prayers) {
+                int code = baseCode + dayOffset * 10 + idx;
+                cancel(ctx, code);
+                if (!on) continue;
+                Calendar when = Prayer.timeOn(ctx, fixed, date, idx);
+                if (when.getTimeInMillis() <= System.currentTimeMillis()) continue;
+                String timeStr = Prayer.format(Prayer.times(ctx, fixed, date)[idx]);
+                String[] pd = prayerDuaForToday();
+                setAlarm(ctx, when.getTimeInMillis(), pending(ctx, code, type,
+                        "حان وقت صلاة " + Prayer.NAMES[idx] + " في " + cityName,
+                        "صلاة " + Prayer.NAMES[idx] + " - " + timeStr + " بتوقيت " + cityName
+                                + "\n" + pd[0], action));
+            }
+        }
     }
 
     /** Restart the interval cadence from now (used when mode/interval changes). */
@@ -189,9 +222,12 @@ public final class Scheduler {
         Prefs.setDuaIntervalNext(ctx, next);
         // Rotate content by time slot so repeated scheduleAll() keeps same item.
         long slot = next / intervalMs;
-        String[][] pool = new String[Data.DUAS.length + Data.PRAYER_DUAS.length][];
+        int verseCount = Prefs.verseDuaPopupOn(ctx) ? Data.VERSE_DUAS.length : 0;
+        String[][] pool = new String[Data.DUAS.length + Data.PRAYER_DUAS.length + verseCount][];
         System.arraycopy(Data.DUAS, 0, pool, 0, Data.DUAS.length);
         System.arraycopy(Data.PRAYER_DUAS, 0, pool, Data.DUAS.length, Data.PRAYER_DUAS.length);
+        if (verseCount > 0) System.arraycopy(Data.VERSE_DUAS, 0, pool,
+                Data.DUAS.length + Data.PRAYER_DUAS.length, verseCount);
         String[] d = pool[(int) (slot % pool.length)];
         String action = Prefs.hisnPopupOn(ctx) ? "hisn"
                 : (slot % 3 == 0 ? "morning" : (slot % 3 == 1 ? "evening" : "quranic"));
