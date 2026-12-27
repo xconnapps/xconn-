@@ -12,7 +12,6 @@ import android.provider.Settings;
 
 public class ReminderReceiver extends BroadcastReceiver {
     @Override public void onReceive(final Context ctx, Intent intent) {
-        if (!Guard.allowed(ctx)) return; // no popups/sound on unsupported devices
         final String type = intent.getStringExtra("type");
         String title = intent.getStringExtra("title");
         String body = intent.getStringExtra("body");

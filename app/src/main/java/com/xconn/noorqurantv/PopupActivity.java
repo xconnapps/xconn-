@@ -18,7 +18,6 @@ public class PopupActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        if (!Guard.allowed(this)) { finish(); return; }
         title = getIntent().getStringExtra("title");
         body = getIntent().getStringExtra("body");
         type = getIntent().getStringExtra("type");

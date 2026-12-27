@@ -118,13 +118,10 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         final long startNs = System.nanoTime();
-        long gateT0 = System.nanoTime();
-        int gate = Guard.check(this);
-        long gateMs = (System.nanoTime() - gateT0) / 1000000L;
-        // Protection monitor (v1.9.1): observation/logging only,
-        // never changes the gate decision above.
-        GateMonitor.run(this, gateMs);
-        if (gate != Guard.OK) { setContentView(Guard.blockView(this, gate)); return; }
+        // v1.10.2: open to everyone on any device — no device lock,
+        // no block screen. GateMonitor only clears legacy matching
+        // diagnostics and records startup timing.
+        GateMonitor.run(this, 0);
         ui.post(new Runnable() {
             @Override public void run() {
                 GateMonitor.recordStartup(MainActivity.this,
@@ -2102,13 +2099,12 @@ public class MainActivity extends Activity {
         });
         content.addView(animBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
         content.addView(muted("حركة بطيئة خفيفة للزخارف الإسلامية الذهبية على الخلفية السوداء؛ عطّلها إن لاحظت بطئًا على الرسيفر."));
-        content.addView(heading("معلومات الجهاز"));
-        content.addView(body(Guard.deviceInfoArabic(this)));
-        content.addView(muted("التطبيق مخصص حصريًا لرسيفرات xconn المدعومة؛ إن ظهرت شاشة الحظر على رسيفرك الأصلي فصوّر هذه المعلومات وأرسلها للمطوّر."));
-        content.addView(heading("تشخيص بوابة الحماية (مراقبة)"));
+        content.addView(heading("معلومات التطبيق"));
+        TextView sadaqah = Ui.text(this, "صدقة جارية عن أبي وأمي وإخوتي", 17, Ui.GOLD, true);
+        sadaqah.setGravity(Gravity.CENTER);
+        content.addView(sadaqah);
         content.addView(body(GateMonitor.summaryArabic(this)));
-        content.addView(muted("نسخة 1.9.1: طبقة مراقبة وتسجيل ضمن خطة توحيد الحماية، "
-                + "والقفل يحجب فورًا كل جهاز بلا هوية هدف مدعومة؛ صوّر هذا الملخص وأرسله للمطوّر."));
+        content.addView(muted("التطبيق متاح للجميع ويعمل على جميع الأجهزة دون حصر على جهاز معين."));
         content.addView(heading("التحديثات"));
         content.addView(body("الإصدار الحالي: " + Updater.currentVersionName(this)
                 + " (" + Updater.currentVersionCode(this) + ")"));

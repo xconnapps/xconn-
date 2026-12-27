@@ -21,7 +21,6 @@ public class OverlayService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (!Guard.allowed(this)) { stopSelf(); return START_NOT_STICKY; }
         String title = intent != null ? intent.getStringExtra("title") : null;
         final String body = intent != null ? intent.getStringExtra("body") : null;
         final String type = intent != null ? intent.getStringExtra("type") : null;
