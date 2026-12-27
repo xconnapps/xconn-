@@ -10,11 +10,13 @@ public final class Prayer {
     public static final String[] NAMES = {"الفجر", "الشروق", "الظهر", "العصر", "المغرب", "العشاء"};
     public static final String[] METHODS = {
         "أم القرى (مكة المكرمة)", "رابطة العالم الإسلامي", "الهيئة المصرية العامة للمساحة",
-        "ISNA - أمريكا الشمالية", "ديانت - تركيا"
+        "ISNA - أمريكا الشمالية", "ديانت - تركيا", "الجعفرية"
     };
-    // fajr angle, isha angle (negative isha = minutes after maghrib)
+    // fajr angle, isha angle (negative isha = minutes after maghrib), maghrib angle
+    // (0.833 = sunset; Jafari maghrib is at 4 degrees below horizon, PrayTimes/Aladhan method 0)
     private static final double[][] ANGLES = {
-        {18.5, -90}, {18, 17}, {19.5, 17.5}, {15, 15}, {18, 17}
+        {18.5, -90, 0.833}, {18, 17, 0.833}, {19.5, 17.5, 0.833},
+        {15, 15, 0.833}, {18, 17, 0.833}, {16, 14, 4}
     };
 
     private static double dtr(double d) { return d * Math.PI / 180.0; }
@@ -62,7 +64,7 @@ public final class Prayer {
         if (method < 0 || method >= ANGLES.length) method = 0;
         double fajr = dhuhr - hourAngle(ANGLES[method][0], city.lat, decl);
         double sunrise = dhuhr - hourAngle(0.833, city.lat, decl);
-        double maghrib = dhuhr + hourAngle(0.833, city.lat, decl);
+        double maghrib = dhuhr + hourAngle(ANGLES[method][2], city.lat, decl);
         double isha;
         if (ANGLES[method][1] < 0) isha = maghrib + (-ANGLES[method][1]) / 60.0;
         else isha = dhuhr + hourAngle(ANGLES[method][1], city.lat, decl);

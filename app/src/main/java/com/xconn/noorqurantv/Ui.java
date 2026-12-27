@@ -2,7 +2,6 @@ package com.xconn.noorqurantv;
 
 import android.content.Context;
 import android.graphics.Color;
-import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -40,9 +39,9 @@ public final class Ui {
         Button b = new OrnateButton(c);
         b.setText(s);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
-        b.setTextColor(new ColorStateList(
-                new int[][]{{android.R.attr.state_focused}, {}},
-                new int[]{Color.parseColor("#171106"), TEXT}));
+        // Text colour is owned by OrnateButton (near-black on gold when
+        // focused/pressed, light/gold otherwise) for high contrast.
+        b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setFocusable(true);
         b.setFocusableInTouchMode(true);
         b.setGravity(Gravity.CENTER);
@@ -78,6 +77,10 @@ public final class Ui {
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(c, widthDp), dp(c, widthDp * 7 / 15)));
         return iv;
+    }
+    /** Gold text when unfocused, near-black on gold fill when focused. */
+    public static void accent(Button b) {
+        if (b instanceof OrnateButton) ((OrnateButton) b).setAccentText(true);
     }
     public static Button navButton(Context c, String s) {
         Button b = button(c, s, 12);

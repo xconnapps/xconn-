@@ -753,7 +753,7 @@ public class MainActivity extends Activity {
             Button b = cardButton(Prayer.NAMES[i], Prayer.format(times[i]), new View.OnClickListener() {
                 @Override public void onClick(View v) { show("prayer", true); }
             });
-            if (i == nextIdx) b.setTextColor(Ui.GOLD);
+            if (i == nextIdx) Ui.accent(b);
             addToGrid(g, b, 52);
         }
         content.addView(g);
@@ -773,7 +773,7 @@ public class MainActivity extends Activity {
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { show("ramadan", true); }
                 });
-        ramadanCard.setTextColor(Ui.GOLD);
+        Ui.accent(ramadanCard);
         content.addView(ramadanCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 44), Ui.dp(this, 4)));
 
         content.addView(heading("تصفح سريع"));
@@ -1480,8 +1480,13 @@ public class MainActivity extends Activity {
         EditText e = new EditText(this);
         e.setHint(hint);
         e.setTextSize(16);
-        e.setTextColor(Ui.TEXT);
-        e.setHintTextColor(Ui.MUTED);
+        e.setTextColor(new android.content.res.ColorStateList(
+                new int[][]{{android.R.attr.state_focused}, {}},
+                new int[]{0xFF0A0700, Ui.TEXT}));
+        e.setHintTextColor(new android.content.res.ColorStateList(
+                new int[][]{{android.R.attr.state_focused}, {}},
+                new int[]{0xFF4A3808, Ui.MUTED}));
+        e.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         e.setBackgroundResource(R.drawable.card_bg);
         e.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         e.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
@@ -1621,7 +1626,7 @@ public class MainActivity extends Activity {
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { show("hisn", true); }
                 });
-        hisnCard.setTextColor(Ui.GOLD);
+        Ui.accent(hisnCard);
         content.addView(hisnCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 46), Ui.dp(this, 4)));
         GridLayout g = grid(4);
         for (final String[] c : ADHKAR_CATS) {
@@ -1938,7 +1943,7 @@ public class MainActivity extends Activity {
                 + (Prefs.hanafi(this) ? " - عصر حنفي" : " - عصر قياسي")));
         for (int i = 0; i < 6; i++) {
             Button b = cardButton(Prayer.NAMES[i], Prayer.format(times[i]), null);
-            if (i == nextIdx) b.setTextColor(Ui.GOLD);
+            if (i == nextIdx) Ui.accent(b);
             content.addView(b, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 40), Ui.dp(this, 3)));
         }
         LinearLayout row = Ui.row(this);
@@ -2686,6 +2691,7 @@ public class MainActivity extends Activity {
         changesTitle.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 4));
         col.addView(changesTitle);
         ScrollView changesScroll = new ScrollView(this);
+        changesScroll.setBackgroundResource(R.drawable.scroll_focus_bg);
         changesScroll.setFocusable(true);
         changesScroll.setFocusableInTouchMode(true);
         LinearLayout changes = Ui.column(this);

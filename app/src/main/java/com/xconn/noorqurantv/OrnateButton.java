@@ -19,11 +19,25 @@ public class OrnateButton extends Button {
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint inner = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
+    // v1.10.3 high-contrast focus: gold fill + near-black bold text.
+    // The button owns its text colour so a later setTextColor() accent
+    // (e.g. gold Ramadan/prayer cards) can never leave light text on gold.
+    private boolean accentText = false;
+    public void setAccentText(boolean accent) { accentText = accent; applyTextColor(); }
+    private void applyTextColor() {
+        boolean hot = isFocused() || isPressed();
+        super.setTextColor(hot ? 0xFF0A0700 : (accentText ? Ui.GOLD : Ui.TEXT));
+    }
+    @Override protected void onFocusChanged(boolean gainFocus, int direction, android.graphics.Rect previouslyFocusedRect) {
+        super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+        applyTextColor(); invalidate();
+    }
 
     public OrnateButton(Context c) {
         super(c);
         setBackgroundColor(0x00000000);
         fill.setStyle(Paint.Style.FILL);
+        applyTextColor();
         stroke.setStyle(Paint.Style.STROKE);
         inner.setStyle(Paint.Style.STROKE);
     }
@@ -64,20 +78,28 @@ public class OrnateButton extends Button {
             boolean focused = isFocused();
             boolean pressed = isPressed();
             float m = dp(2);
+            if (focused) { // outer glow so focus is unmistakable on TV
+                plaquePath(dp(0.5f), dp(0.5f), w - dp(1), h - dp(1));
+                stroke.setStrokeWidth(dp(4f));
+                stroke.setColor(Color.parseColor("#FFC400"));
+                stroke.setAlpha(120);
+                canvas.drawPath(path, stroke);
+                stroke.setAlpha(255);
+            }
             plaquePath(m, m, w - 2 * m, h - 2 * m);
             if (focused) {
                 fill.setShader(new LinearGradient(0, 0, 0, h,
-                        Color.parseColor("#FFD54A"), Color.parseColor("#D99A06"), Shader.TileMode.CLAMP));
+                        Color.parseColor("#FFE27A"), Color.parseColor("#F5B301"), Shader.TileMode.CLAMP));
             } else if (pressed) {
-                fill.setShader(null);
-                fill.setColor(Color.parseColor("#3A2E10"));
+                fill.setShader(new LinearGradient(0, 0, 0, h,
+                        Color.parseColor("#FFD54A"), Color.parseColor("#E8A90C"), Shader.TileMode.CLAMP));
             } else {
                 fill.setShader(new LinearGradient(0, 0, 0, h,
-                        Color.parseColor("#1D1A13"), Color.parseColor("#0E0D0A"), Shader.TileMode.CLAMP));
+                        Color.parseColor("#262017"), Color.parseColor("#14110B"), Shader.TileMode.CLAMP));
             }
             canvas.drawPath(path, fill);
-            stroke.setStrokeWidth(dp(focused ? 2.2f : 1.2f));
-            stroke.setColor(Color.parseColor(focused ? "#FFE89A" : "#8A6D2B"));
+            stroke.setStrokeWidth(dp(focused ? 3f : 1.5f));
+            stroke.setColor(Color.parseColor(focused ? "#FFF8DC" : "#A8843A"));
             canvas.drawPath(path, stroke);
             // inner engraved gold line
             float im = dp(6);
@@ -103,6 +125,7 @@ public class OrnateButton extends Button {
 
     @Override protected void drawableStateChanged() {
         super.drawableStateChanged();
+        applyTextColor();
         invalidate();
     }
 }

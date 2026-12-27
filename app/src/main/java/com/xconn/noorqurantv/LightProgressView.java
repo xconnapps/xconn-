@@ -39,6 +39,9 @@ public class LightProgressView extends View {
     }
     public float fraction() { return fraction; }
 
+    @Override protected void onFocusChanged(boolean gainFocus, int direction, android.graphics.Rect r) {
+        super.onFocusChanged(gainFocus, direction, r); invalidate();
+    }
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (listener != null) {
             // RTL: light moves right->left; LEFT advances, RIGHT goes back.
@@ -99,9 +102,9 @@ public class LightProgressView extends View {
         // focus ring
         if (isFocused()) {
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(Ui.dp(getContext(), 2));
-            paint.setColor(Ui.GOLD);
-            paint.setAlpha(180);
+            paint.setStrokeWidth(Ui.dp(getContext(), 3));
+            paint.setColor(Color.parseColor("#FFF8DC"));
+            paint.setAlpha(255);
             canvas.drawRoundRect(new RectF(2, 2, w - 2, h - 2),
                     Ui.dp(getContext(), 10), Ui.dp(getContext(), 10), paint);
             paint.setAlpha(255);
