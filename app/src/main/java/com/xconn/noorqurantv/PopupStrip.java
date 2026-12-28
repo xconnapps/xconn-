@@ -30,6 +30,14 @@ public final class PopupStrip {
 
     public static FrameLayout build(Context ctx, String title, String body,
                                     String openLabel, final Actions actions) {
+        return build(ctx, title, body, openLabel, actions, false);
+    }
+
+    /** lightweight=true for the overlay over other apps (receiver
+     *  channels): no animated ornament layer above the video. */
+    public static FrameLayout build(Context ctx, String title, String body,
+                                    String openLabel, final Actions actions,
+                                    boolean lightweight) {
         int opacity = Prefs.popupOpacity(ctx); // 30..100, default 55 (very faint)
         FrameLayout frame = new FrameLayout(ctx);
         Lang.code(ctx);
@@ -89,9 +97,11 @@ public final class PopupStrip {
         // Shape-1 frame (Ali): lattice bands top/bottom and a sun
         // medallion at each end turning in place while the strip is
         // shown. Pure overlay: never blocks the buttons/ticker.
-        frame.addView(new OrnamentFrames.FrameView(ctx, OrnamentFrames.SHAPE1, false),
-                new FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, HEIGHT_DP)));
+        if (!lightweight) {
+            frame.addView(new OrnamentFrames.FrameView(ctx, OrnamentFrames.SHAPE1, false),
+                    new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, HEIGHT_DP)));
+        }
         return frame;
     }
 

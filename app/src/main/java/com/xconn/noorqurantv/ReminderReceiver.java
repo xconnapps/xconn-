@@ -92,66 +92,66 @@ public class ReminderReceiver extends BroadcastReceiver {
         }
         boolean shown = false;
         boolean canOverlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx);
-        // v1.10.13 root fix (Ali: duas never appeared in the popup):
-        // startService() from a background alarm throws
-        // IllegalStateException on Android 8+, so the overlay strip
-        // silently never started whenever the app was not in the
-        // foreground, leaving only a notification receivers don't
-        // show. With the overlay permission the app may launch the
-        // popup activity from the background, so do that first.
+        // v1.10.34 (Ali): watching receiver channels, the popup
+        // turned the picture black until he changed channel and
+        // came back. Cause: the popup was launched as a whole
+        // Activity (PopupActivity) over the channel app, so the
+        // receiver's DVB/video surface lost the foreground and
+        // went black, and did not recover when the activity
+        // finished. Now the popup is ONLY the lightweight
+        // non-focusable overlay strip above the video; no
+        // activity is ever launched over other apps, and no
+        // full-screen intent either. A foreground service is
+        // used so a background alarm may start it on Android 8+
+        // (the overlay permission exempts it on Android 12+).
         if (canOverlay) {
-            try {
-                Intent popup = new Intent(ctx, PopupActivity.class);
-                popup.putExtra("type", type); popup.putExtra("title", title);
-                popup.putExtra("body", body); popup.putExtra("action", action);
-                popup.putExtra("open_item", openItem);
-                popup.putExtra("audio_url", audioUrl);
-                popup.putExtra("tts_text", ttsText);
-                popup.putExtra("sound_kind", soundKind);
-                popup.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                ctx.startActivity(popup);
-                shown = true;
-            } catch (Throwable t) {
-                try { CrashLog.record(ctx, "فتح النافذة المنبثقة", t); }
-                catch (Throwable ignored) {}
-            }
-        }
-        if (!shown && canOverlay) {
             try {
                 Intent svc = new Intent(ctx, OverlayService.class);
                 svc.putExtra("type", type); svc.putExtra("title", title); svc.putExtra("body", body);
                 svc.putExtra("action", action); svc.putExtra("open_item", openItem);
                 svc.putExtra("audio_url", audioUrl); svc.putExtra("tts_text", ttsText);
                 svc.putExtra("sound_kind", soundKind);
-                ctx.startService(svc);
+                if (Build.VERSION.SDK_INT >= 26) {
+                    svc.putExtra("foreground", true);
+                    ctx.startForegroundService(svc);
+                } else {
+                    ctx.startService(svc);
+                }
                 shown = true;
-            } catch (Throwable ignored) {}
+            } catch (Throwable t) {
+                try { CrashLog.record(ctx, "فتح النافذة المنبثقة", t); }
+                catch (Throwable ignored) {}
+            }
         }
-        // Notification with full-screen intent as fallback / companion
-        if (!shown && soundKind != null) {
-            try { PopupAudio.playPrayer(ctx, soundKind, ttsText); } catch (Throwable ignored) {}
+        // No overlay permission / start failed: sound still plays
+        // (adhan above all) and a quiet notification is left.
+        // Deliberately no activity/full-screen fallback: that is
+        // what blacked the channel picture.
+        if (!shown) {
+            if (soundKind != null) {
+                try { PopupAudio.playPrayer(ctx, soundKind, ttsText); } catch (Throwable ignored) {}
+            }
+            try { notify(ctx, type, title, body, action, openItem, audioUrl, ttsText, soundKind); }
+            catch (Throwable ignored) {}
         }
-        try { notify(ctx, type, title, body, action, openItem, audioUrl, ttsText, soundKind, !shown); } catch (Throwable ignored) {}
     }
 
     private void notify(Context ctx, String type, String title, String body, String action,
-                        int openItem, String audioUrl, String ttsText, String soundKind,
-                        boolean fullScreen) {
+                        int openItem, String audioUrl, String ttsText, String soundKind) {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
-        String channelId = "reminders";
+        String channelId = "reminders_quiet";
         if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(channelId, Lang.s("تنبيهات القرآن والصلاة"),
-                    NotificationManager.IMPORTANCE_HIGH);
+                    NotificationManager.IMPORTANCE_LOW);
             ch.setDescription(Lang.s("آية اليوم والدعاء ومواقيت الصلاة"));
             nm.createNotificationChannel(ch);
         }
-        Intent popup = new Intent(ctx, PopupActivity.class);
-        popup.putExtra("type", type); popup.putExtra("title", title); popup.putExtra("body", body);
-        popup.putExtra("action", action); popup.putExtra("open_item", openItem);
-        popup.putExtra("audio_url", audioUrl); popup.putExtra("tts_text", ttsText);
-        popup.putExtra("sound_kind", soundKind);
+        Intent popup = new Intent(ctx, MainActivity.class);
+        popup.putExtra("open_screen", action != null && action.startsWith("live") ? "live"
+                : "ramadan".equals(action) ? "ramadan" : "adhkar");
+        popup.putExtra("open_item", openItem);
+        popup.putExtra("open_category", action);
         popup.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
@@ -166,8 +166,7 @@ public class ReminderReceiver extends BroadcastReceiver {
          .setStyle(new Notification.BigTextStyle().bigText(body))
          .setContentIntent(pi)
          .setAutoCancel(true);
-        if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_HIGH);
-        if (fullScreen) b.setFullScreenIntent(pi, true);
+        if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_LOW);
         nm.notify((int) (System.currentTimeMillis() % 100000), b.build());
     }
 }

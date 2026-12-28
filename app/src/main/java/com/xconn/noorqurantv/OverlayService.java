@@ -1,5 +1,8 @@
 package com.xconn.noorqurantv;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
 import android.graphics.PixelFormat;
@@ -7,8 +10,9 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.view.Gravity;
-import android.view.KeyEvent;
+import android.content.pm.ServiceInfo;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 
@@ -29,6 +33,11 @@ public class OverlayService extends Service {
         catch (Throwable t) { try { stopSelf(); } catch (Throwable ignored) {} return START_NOT_STICKY; }
     }
     private int onStartCommandInner(Intent intent, int flags, int startId) {
+        // Started as a foreground service from a background alarm:
+        // go foreground immediately, before anything can fail.
+        if (intent != null && intent.getBooleanExtra("foreground", false)) {
+            startForegroundNow(intent);
+        }
         // v1.10.27 (Ali): never over the open app.
         if (MainActivity.appForeground) { stopSelf(); return START_NOT_STICKY; }
         Lang.code(this);
@@ -42,7 +51,7 @@ public class OverlayService extends Service {
         final String soundKind = intent != null ? intent.getStringExtra("sound_kind") : null;
         final String fTitle = title == null ? Lang.s("xconn نور القرآن") : title;
         final String fBody = body == null ? "" : body;
-        remove();
+        remove(false);
         try {
             wm = (WindowManager) getSystemService(WINDOW_SERVICE);
             String openLabel = PopupStrip.openLabelFor(this, action);
@@ -60,27 +69,30 @@ public class OverlayService extends Service {
                     } catch (Exception ignored) {}
                     stopSelf();
                 }
-            });
-            strip.setFocusable(true);
-            strip.setFocusableInTouchMode(true);
-            strip.setOnKeyListener(new View.OnKeyListener() {
-                @Override public boolean onKey(View v, int keyCode, KeyEvent event) {
-                    if (event.getAction() == KeyEvent.ACTION_DOWN
-                            && (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE)) {
-                        stopSelf();
-                        return true;
-                    }
-                    return false;
-                }
-            });
+            }, true);
+            // v1.10.34 (Ali): over receiver channels the strip must
+            // never take key focus from the channel app; taking
+            // focus (and before, launching a whole Activity) made
+            // the DVB picture go black until a channel change.
+            // Buttons stay touch-clickable; the strip dismisses
+            // itself when its time/sound ends.
+            strip.setFocusable(false);
+            strip.setFocusableInTouchMode(false);
+            strip.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
             int typeWin = Build.VERSION.SDK_INT >= 26
                     ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                     : WindowManager.LayoutParams.TYPE_PHONE;
             // News-ticker bar (v1.8.1): thin, faint, full width, very top.
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT, Ui.dp(this, PopupStrip.HEIGHT_DP),
-                    typeWin, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    typeWin, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                     PixelFormat.TRANSLUCENT);
+            lp.dimAmount = 0f;
+            lp.alpha = 1f;
+            lp.windowAnimations = 0;
             lp.gravity = Gravity.TOP;
             lp.x = 0;
             lp.y = 0;
@@ -100,7 +112,6 @@ public class OverlayService extends Service {
             boolean sounding = soundKind != null
                     ? PopupAudio.playPrayer(this, soundKind, ttsText)
                     : PopupAudio.play(this, audioUrl, ttsText);
-            strip.requestFocus();
             handler.postDelayed(new Runnable() {
                 @Override public void run() { stopSelf(); }
             }, sounding ? ("adhan".equals(soundKind) ? 200000L : 600000L)
@@ -111,7 +122,44 @@ public class OverlayService extends Service {
         return START_NOT_STICKY;
     }
 
-    private void remove() {
+    private void startForegroundNow(Intent intent) {
+        try {
+            String title = intent.getStringExtra("title");
+            String body = intent.getStringExtra("body");
+            Notification.Builder b;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationManager nm = (NotificationManager)
+                        getSystemService(NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    NotificationChannel ch = new NotificationChannel(
+                            "popup_overlay", Lang.s("تنبيهات القرآن والصلاة"),
+                            NotificationManager.IMPORTANCE_MIN);
+                    ch.setShowBadge(false);
+                    nm.createNotificationChannel(ch);
+                }
+                b = new Notification.Builder(this, "popup_overlay");
+            } else {
+                b = new Notification.Builder(this);
+            }
+            Notification n = b.setSmallIcon(R.drawable.ic_stat_logo)
+                    .setContentTitle(title == null ? Lang.s("xconn نور القرآن") : title)
+                    .setContentText(body == null ? "" : body)
+                    .setOngoing(true)
+                    .build();
+            if (Build.VERSION.SDK_INT >= 29) {
+                try {
+                    startForeground(8898, n,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                } catch (Throwable t) {
+                    startForeground(8898, n);
+                }
+            } else {
+                startForeground(8898, n);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void remove(boolean stopForeground) {
         try { PopupAudio.setOnFinished(null); } catch (Throwable ignored) {}
         try { PopupAudio.stop(); } catch (Throwable ignored) {}
         try { handler.removeCallbacksAndMessages(null); } catch (Throwable ignored) {}
@@ -119,6 +167,9 @@ public class OverlayService extends Service {
             try { wm.removeView(root); } catch (Throwable ignored) {}
         }
         root = null;
+        if (stopForeground) {
+            try { stopForeground(true); } catch (Throwable ignored) {}
+        }
     }
-    @Override public void onDestroy() { remove(); super.onDestroy(); }
+    @Override public void onDestroy() { remove(true); super.onDestroy(); }
 }
