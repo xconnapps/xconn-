@@ -126,6 +126,10 @@ public class MainActivity extends Activity {
     // black side bars, video did not fill the display rectangle).
     private FrameLayout shellFrame;
     private LinearLayout shellRoot;
+    private View shellHeader, shellNavView;
+    // v1.10.10 fullscreen fix: siblings hidden while the live
+    // stage is expanded in place (never reparented — see below).
+    private final List<View> liveFsHidden = new ArrayList<>();
     private FrameLayout liveStage;
     private Button liveFsBtn, liveFillBtn, liveExitFsBtn;
     private boolean liveFullscreen = false;
@@ -134,23 +138,27 @@ public class MainActivity extends Activity {
     // it again for 4s. Back always exits regardless.
     private final Runnable hideLiveExitFs = new Runnable() {
         @Override public void run() {
-            if (!liveFullscreen || liveExitFsBtn == null) return;
-            boolean hadFocus = liveExitFsBtn.hasFocus();
-            liveExitFsBtn.setVisibility(View.GONE);
-            if (hadFocus && !phoneMode) {
-                // Park focus on the video/stage so navigation is
-                // never lost; next key press re-shows the button.
-                View park = liveVideo != null ? liveVideo : liveStage;
-                if (park != null) { park.setFocusable(true); park.requestFocus(); }
-            }
+            try {
+                if (!liveFullscreen || liveExitFsBtn == null) return;
+                boolean hadFocus = liveExitFsBtn.hasFocus();
+                liveExitFsBtn.setVisibility(View.GONE);
+                if (hadFocus && !phoneMode) {
+                    // Park focus on the video/stage so navigation is
+                    // never lost; next key press re-shows the button.
+                    View park = liveVideo != null ? liveVideo : liveStage;
+                    if (park != null) { park.setFocusable(true); park.requestFocus(); }
+                }
+            } catch (Throwable ignored) {}
         }
     };
     private void showLiveExitFs() {
-        if (!liveFullscreen || liveExitFsBtn == null) return;
-        liveExitFsBtn.setVisibility(View.VISIBLE);
-        if (!phoneMode) liveExitFsBtn.requestFocus();
-        ui.removeCallbacks(hideLiveExitFs);
-        ui.postDelayed(hideLiveExitFs, 4000);
+        try {
+            if (!liveFullscreen || liveExitFsBtn == null) return;
+            liveExitFsBtn.setVisibility(View.VISIBLE);
+            if (!phoneMode) liveExitFsBtn.requestFocus();
+            ui.removeCallbacks(hideLiveExitFs);
+            ui.postDelayed(hideLiveExitFs, 4000);
+        } catch (Throwable ignored) {}
     }
     private boolean liveFill = true; // cover-fill the stage by default
     private boolean liveIsYt = false;
@@ -160,6 +168,12 @@ public class MainActivity extends Activity {
     // phone download QR + remote control (v1.10.4)
     private RemoteServer remoteServer;
     private TextView remoteStatusView;
+    // v1.10.10: server start runs off the UI thread (binding a
+    // ServerSocket on the main thread threw
+    // NetworkOnMainThreadException and closed the app on the
+    // receiver when the phone-control screen opened).
+    private volatile boolean remoteStartInFlight = false;
+    private volatile boolean remoteStartFailed = false;
     private String pendingRemoteSearch = null;
     // local phone↔TV link (v1.10.4): phone-side link screen state
     private TextView linkStatusView, linkNowView, linkAyahView, linkSyncView;
@@ -222,7 +236,7 @@ public class MainActivity extends Activity {
         startClockTicker();
         // TV side of the local link: if Ali enabled it, the link server
         // runs while the app is open so the paired phone can connect.
-        if (!phoneMode && Prefs.linkServerEnabled(this)) startRemoteServer();
+        if (!phoneMode && Prefs.linkServerEnabled(this)) startRemoteServerAsync(false);
         // v1.10.8: automatic online update check at EVERY launch
         // (no 8-hour throttle anymore — that hid new releases until
         // the user checked manually in Settings). The dialog itself
@@ -453,6 +467,7 @@ public class MainActivity extends Activity {
         headerSub.setBackgroundResource(R.drawable.panel_bg);
         headerSub.setPadding(Ui.dp(this, 10), Ui.dp(this, 3), Ui.dp(this, 10), Ui.dp(this, 3));
         header.addView(headerSub, Ui.weightLp(1, Ui.dp(this, 6)));
+        shellHeader = header;
         root.addView(header);
 
         LinearLayout nav = Ui.row(this);
@@ -501,8 +516,9 @@ public class MainActivity extends Activity {
             HorizontalScrollView navScroll = new HorizontalScrollView(this);
             navScroll.setHorizontalScrollBarEnabled(false);
             navScroll.addView(nav);
+            shellNavView = navScroll;
             root.addView(navScroll);
-        } else root.addView(nav);
+        } else { shellNavView = nav; root.addView(nav); }
 
         playerBar = Ui.row(this);
         playerBar.setVisibility(View.GONE);
@@ -600,7 +616,18 @@ public class MainActivity extends Activity {
         else if ("prayer".equals(screen)) screenPrayer();
         else if ("sources".equals(screen)) screenSources();
         else if ("settings".equals(screen)) screenSettings();
-        else if ("phone".equals(screen)) screenPhone();
+        else if ("phone".equals(screen)) {
+            // v1.10.10: this screen must never close the app; any
+            // unexpected failure shows a clear in-screen message.
+            try { screenPhone(); }
+            catch (Throwable t) {
+                try {
+                    content.removeAllViews();
+                    content.addView(heading(Lang.s("التحكم والتحميل بالهاتف")));
+                    content.addView(body(Lang.s("تعذّر بدء خادم التحكم؛ تأكد أن الرسيفر متصل بالواي فاي ثم أعد فتح هذه الشاشة.")));
+                } catch (Throwable ignored) {}
+            }
+        }
         else if ("link".equals(screen)) screenLink();
         else if ("city".equals(screen)) screenCity("");
         else if ("reading".equals(screen)) screenReading(selectedSurah);
@@ -1797,8 +1824,14 @@ public class MainActivity extends Activity {
     // ---------- live broadcast (v1.8) ----------
     private void stopLive() {
         if (liveFullscreen) exitLiveFullscreen();
-        try { if (liveVideo != null) liveVideo.stopPlayback(); } catch (Exception ignored) {}
-        try { if (liveWeb != null) { liveWeb.loadUrl("about:blank"); liveWeb.destroy(); } } catch (Exception ignored) {}
+        stopLivePlayer();
+    }
+    /** Player teardown only, fullscreen state untouched — used
+     *  when switching to the YouTube alternative inside the same
+     *  stage so fullscreen survives the switch. */
+    private void stopLivePlayer() {
+        try { if (liveVideo != null) liveVideo.stopPlayback(); } catch (Throwable ignored) {}
+        try { if (liveWeb != null) { liveWeb.loadUrl("about:blank"); liveWeb.destroy(); } } catch (Throwable ignored) {}
         liveVideo = null; liveWeb = null;
     }
 
@@ -1822,39 +1855,141 @@ public class MainActivity extends Activity {
             }
         });
     }
+    // v1.10.10 fullscreen root-cause fix (Ali: entering fullscreen
+    // turned the broadcast black and closed the app): the stage
+    // used to be REMOVED from the content column and re-added to
+    // the shell frame. VideoView is a SurfaceView — detaching it
+    // destroys its surface, and VideoView's surfaceDestroyed
+    // releases the MediaPlayer and clears the target state, so on
+    // re-attach nothing restarted playback (black page), and on
+    // the receiver the torn-down player/surface path could take
+    // the app down with it. Fullscreen now expands the stage IN
+    // PLACE: the stage is never detached, so its surface and the
+    // running player (or the YouTube WebView) survive untouched
+    // and picture+sound continue without a gap. Header, nav,
+    // player bar and every sibling option row are hidden and all
+    // padding removed, so the stage fills the whole screen; exit
+    // restores everything and the small centred rectangle. The
+    // whole path is Throwable-guarded: any failure rolls back to
+    // the normal live page instead of closing the app.
     private void enterLiveFullscreen() {
-        if (liveFullscreen || liveStage == null || shellFrame == null) return;
-        liveStageIndex = content.indexOfChild(liveStage);
-        content.removeView(liveStage);
-        shellRoot.setVisibility(View.GONE);
-        shellFrame.addView(liveStage, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        liveFullscreen = true;
-        showLiveExitFs();
-        if (liveFsBtn != null) liveFsBtn.setText(Lang.s("خروج من ملء الشاشة"));
-        applyLiveScale();
+        if (liveFullscreen || liveStage == null || content == null) return;
+        try {
+            liveFsHidden.clear();
+            for (int i = 0; i < content.getChildCount(); i++) {
+                View child = content.getChildAt(i);
+                if (child != liveStage && child.getVisibility() == View.VISIBLE) {
+                    child.setVisibility(View.GONE);
+                    liveFsHidden.add(child);
+                }
+            }
+            if (shellHeader != null) shellHeader.setVisibility(View.GONE);
+            if (shellNavView != null) shellNavView.setVisibility(View.GONE);
+            if (playerBar != null) playerBar.setVisibility(View.GONE);
+            if (shellRoot != null) shellRoot.setPadding(0, 0, 0, 0);
+            content.setPadding(0, 0, 0, 0);
+            if (scroll != null) scroll.scrollTo(0, 0);
+            liveStage.setBackgroundColor(Color.BLACK);
+            int screenH = getResources().getDisplayMetrics().heightPixels;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, screenH);
+            lp.setMargins(0, 0, 0, 0);
+            liveStage.setLayoutParams(lp);
+            liveFullscreen = true;
+            if (liveFsBtn != null) liveFsBtn.setText(Lang.s("خروج من ملء الشاشة"));
+            showLiveExitFs();
+            applyLiveScale();
+        } catch (Throwable t) {
+            liveFullscreen = false;
+            try { restoreLiveChrome(); } catch (Throwable ignored) {}
+            try { applyLiveScale(); } catch (Throwable ignored) {}
+        }
+    }
+    /** Undo the in-place fullscreen chrome changes. Safe to call
+     *  from any state; every step is individually guarded. */
+    private void restoreLiveChrome() {
+        for (View v : liveFsHidden) {
+            try { v.setVisibility(View.VISIBLE); } catch (Throwable ignored) {}
+        }
+        liveFsHidden.clear();
+        try { if (shellHeader != null) shellHeader.setVisibility(View.VISIBLE); }
+        catch (Throwable ignored) {}
+        try { if (shellNavView != null) shellNavView.setVisibility(View.VISIBLE); }
+        catch (Throwable ignored) {}
+        try { refreshPlayerBar(); } catch (Throwable ignored) {}
+        try {
+            if (shellRoot != null) {
+                if (phoneMode) shellRoot.setPadding(Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 10), Ui.dp(this, 2));
+                else shellRoot.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4));
+            }
+            if (content != null)
+                content.setPadding(0, Ui.dp(this, phoneMode ? 2 : 4), 0, Ui.dp(this, phoneMode ? 10 : 6));
+            if (liveStage != null) {
+                liveStage.setBackgroundResource(R.drawable.live_stage_bg);
+                liveStage.setLayoutParams(liveStageLp());
+            }
+            if (scroll != null) scroll.scrollTo(0, 0);
+        } catch (Throwable ignored) {}
     }
     private void exitLiveFullscreen() {
-        if (!liveFullscreen || liveStage == null) return;
-        shellFrame.removeView(liveStage);
-        shellRoot.setVisibility(View.VISIBLE);
-        int idx = liveStageIndex >= 0 && liveStageIndex <= content.getChildCount()
-                ? liveStageIndex : content.getChildCount();
-        content.addView(liveStage, idx, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                Ui.dp(this, phoneMode ? 198 : 430), Ui.dp(this, 4)));
+        if (!liveFullscreen) return;
         liveFullscreen = false;
-        ui.removeCallbacks(hideLiveExitFs);
-        if (liveExitFsBtn != null) liveExitFsBtn.setVisibility(View.GONE);
-        if (liveFsBtn != null) {
-            liveFsBtn.setText(Lang.s("ملء الشاشة"));
-            if (!phoneMode) liveFsBtn.requestFocus();
+        try { ui.removeCallbacks(hideLiveExitFs); } catch (Throwable ignored) {}
+        try {
+            if (liveExitFsBtn != null) liveExitFsBtn.setVisibility(View.GONE);
+        } catch (Throwable ignored) {}
+        try { restoreLiveChrome(); } catch (Throwable ignored) {}
+        try {
+            if (liveFsBtn != null) {
+                liveFsBtn.setText(Lang.s("ملء الشاشة"));
+                if (!phoneMode) liveFsBtn.requestFocus();
+            }
+        } catch (Throwable ignored) {}
+        try { applyLiveScale(); } catch (Throwable ignored) {}
+    }
+
+    /** v1.10.10 (Ali): since fullscreen exists, the live rectangle
+     *  is much smaller and centred, sized from the real screen so
+     *  every live option fits on one page with no scrolling down.
+     *  TV: height leaves room for header+nav+all option rows even
+     *  on a 540dp-tall receiver; width follows 16:9. Phone: centred
+     *  16:9 box narrower than the screen. */
+    private LinearLayout.LayoutParams liveStageLp() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenW = (int) (dm.widthPixels / dm.density);
+        int screenH = (int) (dm.heightPixels / dm.density);
+        int stageW, stageH;
+        if (phoneMode) {
+            stageW = Math.min(screenW - 56, 360);
+            stageH = stageW * 9 / 16;
+            int maxH = Math.max(140, screenH * 30 / 100);
+            if (stageH > maxH) { stageH = maxH; stageW = stageH * 16 / 9; }
+        } else {
+            stageH = Math.max(165, Math.min(285, screenH - 338));
+            stageW = stageH * 16 / 9;
+            int maxW = screenW * 72 / 100;
+            if (stageW > maxW) { stageW = maxW; stageH = stageW * 9 / 16; }
         }
-        applyLiveScale();
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                Ui.dp(this, stageW), Ui.dp(this, stageH));
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        lp.setMargins(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
+        return lp;
+    }
+    /** Uniform live-option button: equal share of its row, fixed
+     *  coordinated height, so all rows align on one page. */
+    private LinearLayout.LayoutParams liveBtnLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, Ui.dp(this, phoneMode ? 48 : 40), 1);
+        lp.setMargins(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
+        return lp;
     }
 
     private void screenLive() {
         Player.savePosition(this);
-        content.addView(heading(Lang.t(this, "live")));
+        // v1.10.10: no separate heading row (the nav tab + channel
+        // title name the screen) — every row saved keeps all live
+        // options on one page without scrolling.
         LinearLayout row = Ui.row(this);
         Button makkahBtn = Ui.button(this, Lang.s("الحرم المكي - قناة القرآن الكريم"), 12);
         makkahBtn.setOnClickListener(new View.OnClickListener() {
@@ -1864,21 +1999,41 @@ public class MainActivity extends Activity {
         madinahBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { liveChannel = "madinah"; show("live", false); }
         });
-        row.addView(makkahBtn, Ui.weightLp(1, Ui.dp(this, 3)));
-        row.addView(madinahBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+        row.addView(makkahBtn, liveBtnLp());
+        row.addView(madinahBtn, liveBtnLp());
         content.addView(row);
         final boolean makkah = !"madinah".equals(liveChannel);
-        content.addView(Ui.text(this,
-                Lang.t(this, makkah ? "makkah_live" : "madinah_live"), 14, Ui.GOLD, true));
+        makkahBtn.setSelected(makkah);
+        madinahBtn.setSelected(!makkah);
+        // Channel title + status share one compact line.
+        LinearLayout titleRow = Ui.row(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView liveTitle = Ui.text(this,
+                Lang.t(this, makkah ? "makkah_live" : "madinah_live"),
+                phoneMode ? 13 : 13.5f, Ui.GOLD, true);
+        liveTitle.setSingleLine(true);
+        liveTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
         final TextView status = muted(Lang.s("جارٍ الاتصال بالبث المباشر..."));
-        content.addView(status);
+        status.setSingleLine(true);
+        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        status.setGravity(Lang.rtl(this) ? Gravity.LEFT : Gravity.RIGHT);
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f);
+        titleLp.setMargins(Ui.dp(this, 4), Ui.dp(this, 1), Ui.dp(this, 4), Ui.dp(this, 1));
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+        statusLp.setMargins(Ui.dp(this, 4), Ui.dp(this, 1), Ui.dp(this, 4), Ui.dp(this, 1));
+        titleRow.addView(liveTitle, titleLp);
+        titleRow.addView(status, statusLp);
+        content.addView(titleRow);
         final FrameLayout stage = new FrameLayout(this);
         liveStage = stage;
         liveIsYt = false; liveVideoW = 0; liveVideoH = 0;
-        stage.setBackgroundColor(Color.BLACK);
+        stage.setBackgroundResource(R.drawable.live_stage_bg);
         stage.setClipChildren(true);
-        content.addView(stage, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                Ui.dp(this, phoneMode ? 198 : 430), Ui.dp(this, 4)));
+        stage.setFocusable(true);
+        stage.setFocusableInTouchMode(false);
+        content.addView(stage, liveStageLp());
         final String yt = makkah ? Guard.liveMakkahYt() : Guard.liveMadinahYt();
         // Official Aloula (SBA) stream: signed HLS URL is fetched fresh
         // from the official player API at play time; the previous stream
@@ -1923,9 +2078,9 @@ public class MainActivity extends Activity {
                     return true;
                 }
             });
+            liveVideo.setFocusable(false);
             stage.addView(liveVideo, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-            if (!phoneMode) liveVideo.requestFocus();
         }
         // Fullscreen + fill controls (v1.10.6), remote and touch.
         LinearLayout liveCtl = Ui.row(this);
@@ -1945,8 +2100,8 @@ public class MainActivity extends Activity {
                 applyLiveScale();
             }
         });
-        liveCtl.addView(liveFsBtn, Ui.weightLp(1, Ui.dp(this, 3)));
-        liveCtl.addView(liveFillBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+        liveCtl.addView(liveFsBtn, liveBtnLp());
+        liveCtl.addView(liveFillBtn, liveBtnLp());
         content.addView(liveCtl);
         // Exit-fullscreen button overlaid on the video itself.
         liveExitFsBtn = Ui.button(this, Lang.s("خروج من ملء الشاشة"), 12);
@@ -1962,8 +2117,10 @@ public class MainActivity extends Activity {
         Button ytBtn = Ui.button(this, Lang.s("تشغيل عبر يوتيوب (بديل رسمي)"), 12);
         ytBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                // Keep fullscreen across the switch: tear down only
+                // the player, never the stage or its chrome state.
                 boolean wasFs = liveFullscreen;
-                stopLive();
+                stopLivePlayer();
                 stage.removeAllViews();
                 liveIsYt = true;
                 liveWeb = new WebView(MainActivity.this);
@@ -2008,7 +2165,8 @@ public class MainActivity extends Activity {
                 status.setText(Lang.s("البث عبر يوتيوب يبدأ صامتًا؛ اضغط أيقونة الصوت في المشغّل لتشغيل الصوت"));
             }
         });
-        content.addView(ytBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        LinearLayout ytRow = Ui.row(this);
+        ytRow.addView(ytBtn, liveBtnLp());
         Button ytAppBtn = Ui.button(this, Lang.s("فتح في تطبيق يوتيوب"), 12);
         ytAppBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -2031,8 +2189,43 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        content.addView(ytAppBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
-        content.addView(muted(Lang.s("مصدر البث: هيئة الإذاعة والتلفزيون السعودية – منصة الأولى (قناة القرآن الكريم من مكة المكرمة / قناة السنة النبوية من المدينة المنورة). جميع حقوق البث محفوظة لهيئة الإذاعة والتلفزيون السعودية.")));
+        ytRow.addView(ytAppBtn, liveBtnLp());
+        content.addView(ytRow);
+        if (!phoneMode) {
+            // Explicit D-pad path: channels -> video -> fullscreen/
+            // fill -> YouTube options, left/right inside each row
+            // (RTL-aware), UP from the channels reaches the nav tab
+            // via the dispatchKeyEvent fallback. The video stage
+            // shows a bright gold frame while focused.
+            View[] stops = {makkahBtn, madinahBtn, stage,
+                    liveFsBtn, liveFillBtn, ytBtn, ytAppBtn};
+            for (View v : stops) if (v.getId() == View.NO_ID)
+                v.setId(View.generateViewId());
+            boolean rtl = Lang.rtl(this);
+            Button[][] pairs = {{makkahBtn, madinahBtn},
+                    {liveFsBtn, liveFillBtn}, {ytBtn, ytAppBtn}};
+            for (Button[] pair : pairs) {
+                pair[0].setNextFocusLeftId((rtl ? pair[1] : pair[0]).getId());
+                pair[0].setNextFocusRightId((rtl ? pair[0] : pair[1]).getId());
+                pair[1].setNextFocusLeftId((rtl ? pair[1] : pair[0]).getId());
+                pair[1].setNextFocusRightId((rtl ? pair[0] : pair[1]).getId());
+            }
+            makkahBtn.setNextFocusDownId(stage.getId());
+            madinahBtn.setNextFocusDownId(stage.getId());
+            stage.setNextFocusUpId((makkah ? makkahBtn : madinahBtn).getId());
+            stage.setNextFocusDownId(liveFsBtn.getId());
+            liveFsBtn.setNextFocusUpId(stage.getId());
+            liveFillBtn.setNextFocusUpId(stage.getId());
+            liveFsBtn.setNextFocusDownId(ytBtn.getId());
+            liveFillBtn.setNextFocusDownId(ytAppBtn.getId());
+            ytBtn.setNextFocusUpId(liveFsBtn.getId());
+            ytAppBtn.setNextFocusUpId(liveFillBtn.getId());
+        }
+        TextView liveAttr = muted(Lang.s("مصدر البث: هيئة الإذاعة والتلفزيون السعودية – منصة الأولى (قناة القرآن الكريم من مكة المكرمة / قناة السنة النبوية من المدينة المنورة). جميع حقوق البث محفوظة لهيئة الإذاعة والتلفزيون السعودية."));
+        liveAttr.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, phoneMode ? 10.5f : 10f);
+        liveAttr.setGravity(Gravity.CENTER);
+        liveAttr.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        content.addView(liveAttr);
     }
 
     // ---------- search ----------
@@ -2708,7 +2901,9 @@ public class MainActivity extends Activity {
 
     private ImageView qrImage(String content, int sizeDp) {
         ImageView iv = new ImageView(this);
-        Bitmap bmp = QrCodes.bitmap(content, Ui.dp(this, sizeDp));
+        Bitmap bmp = null;
+        try { bmp = QrCodes.bitmap(content, Ui.dp(this, sizeDp)); }
+        catch (Throwable ignored) { bmp = null; }
         if (bmp != null) iv.setImageBitmap(bmp);
         iv.setBackgroundColor(Color.WHITE);
         iv.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
@@ -2746,12 +2941,52 @@ public class MainActivity extends Activity {
         return remoteServer;
     }
 
-    /** Start the link/remote server and persist its credentials. */
-    private boolean startRemoteServer() {
-        RemoteServer server = ensureRemoteServer();
-        boolean ok = server.isRunning() || server.start();
-        if (ok) Prefs.setLinkServerCredentials(this, server.token(), server.pin());
-        return ok;
+    /**
+     * Start the link/remote server on a background thread and persist
+     * its credentials (v1.10.10 root fix). Binding the ServerSocket
+     * and enumerating network interfaces are network operations:
+     * doing them on the UI thread threw NetworkOnMainThreadException
+     * (uncaught, since only IOException was handled) and closed the
+     * app as soon as «التحكم والتحميل بالهاتف» opened on the
+     * receiver. This never throws; failure is reported in-screen.
+     */
+    private void startRemoteServerAsync(final boolean refreshPhoneScreen) {
+        final RemoteServer server;
+        try { server = ensureRemoteServer(); }
+        catch (Throwable t) { remoteStartFailed = true; return; }
+        if (server.isRunning()) { remoteStartFailed = false; return; }
+        if (remoteStartInFlight) return;
+        remoteStartInFlight = true;
+        remoteStartFailed = false;
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                boolean ok = false;
+                try { ok = server.isRunning() || server.start(); }
+                catch (Throwable ignored) { ok = false; }
+                final boolean started = ok;
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        remoteStartInFlight = false;
+                        remoteStartFailed = !started;
+                        if (started) {
+                            try { Prefs.setLinkServerCredentials(
+                                    MainActivity.this, server.token(), server.pin()); }
+                            catch (Throwable ignored) {}
+                            // User left before pairing and link is not
+                            // kept enabled: do not leave it running.
+                            if (!"phone".equals(currentScreen)
+                                    && server.lastClientIp().isEmpty()
+                                    && !Prefs.linkServerEnabled(MainActivity.this))
+                                server.stop();
+                        }
+                        if (refreshPhoneScreen && "phone".equals(currentScreen))
+                            show("phone", false);
+                    }
+                });
+            }
+        }, "xconn-remote-start");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** Playback state for the paired phone app (v1.10.4 local link). */
@@ -2863,7 +3098,11 @@ public class MainActivity extends Activity {
         content.addView(heading(Lang.s("التحكم والتحميل بالهاتف")));
         content.addView(muted(Lang.s("يجب أن يكون الهاتف والرسيفر على نفس شبكة الواي فاي للتحكم. الباركودان يُولّدان داخل التطبيق دون إنترنت.")));
         RemoteServer server = ensureRemoteServer();
-        boolean started = startRemoteServer();
+        try { server.ensureCredentials(); } catch (Throwable ignored) {}
+        if (!server.isRunning() && !remoteStartFailed)
+            startRemoteServerAsync(true);
+        boolean started = server.isRunning();
+        boolean starting = !started && remoteStartInFlight;
         LinearLayout row = Ui.row(this);
         if (phoneMode) row.setOrientation(LinearLayout.VERTICAL);
         // Download QR panel
@@ -2897,9 +3136,25 @@ public class MainActivity extends Activity {
                     : Lang.s("الحالة: متصل هاتف (") + server.lastClientIp() + ")");
             remoteStatusView.setGravity(Gravity.CENTER);
             rc.addView(remoteStatusView);
+        } else if (starting) {
+            TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + server.pin(), 20, Ui.GOLD, true);
+            pinText.setGravity(Gravity.CENTER);
+            rc.addView(pinText);
+            remoteStatusView = body(Lang.s("جارٍ بدء خادم التحكم بالهاتف..."));
+            remoteStatusView.setGravity(Gravity.CENTER);
+            rc.addView(remoteStatusView);
         } else {
             remoteStatusView = body(Lang.s("تعذّر بدء خادم التحكم؛ تأكد أن الرسيفر متصل بالواي فاي ثم أعد فتح هذه الشاشة."));
             rc.addView(remoteStatusView);
+            Button retryBtn = Ui.button(this, Lang.s("إعادة المحاولة"), 13);
+            retryBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    remoteStartFailed = false;
+                    show("phone", false);
+                }
+            });
+            rc.addView(retryBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    Ui.dp(MainActivity.this, phoneMode ? 50 : 40), Ui.dp(MainActivity.this, 3)));
         }
         row.addView(rc, stackLp(Ui.dp(this, 4)));
         content.addView(row);
@@ -2911,7 +3166,7 @@ public class MainActivity extends Activity {
                 @Override public void onClick(View v) {
                     boolean on = !Prefs.linkServerEnabled(MainActivity.this);
                     Prefs.setLinkServerEnabled(MainActivity.this, on);
-                    if (on) startRemoteServer();
+                    if (on) startRemoteServerAsync(true);
                     keepBtn.setText(Lang.s("إبقاء الربط بالهاتف مفعّلًا أثناء فتح التطبيق: ")
                             + (on ? Lang.s("مفعّل") : Lang.s("معطّل")));
                     toast(on ? Lang.s("سيبقى الربط يعمل أثناء فتح التطبيق حتى توقفه")
@@ -2926,6 +3181,7 @@ public class MainActivity extends Activity {
                     Prefs.clearLinkServerCredentials(MainActivity.this);
                     Prefs.setLinkServerEnabled(MainActivity.this, false);
                     remoteServer = null;
+                    remoteStartFailed = false;
                     toast(Lang.s("أُوقف الربط بالهاتف وأُلغي اقتران الهواتف السابقة"));
                     show("phone", false);
                 }

@@ -316,6 +316,7 @@ public final class Lang {
             {" ورمز PIN أعلاه."," and the PIN above."," et le PIN ci-dessus."},
             {"الحالة: بانتظار اقتران الهاتف — عنوان الرسيفر على الشبكة: ","Status: waiting for phone pairing — receiver address on the network: ","Statut : en attente d'appairage — adresse du récepteur sur le réseau : "},
             {"تعذّر بدء خادم التحكم؛ تأكد أن الرسيفر متصل بالواي فاي ثم أعد فتح هذه الشاشة.","Could not start the control server; make sure the receiver is connected to Wi-Fi, then reopen this screen.","Impossible de démarrer le serveur de contrôle ; vérifiez le Wi-Fi du récepteur puis rouvrez cet écran."},
+            {"جارٍ بدء خادم التحكم بالهاتف...","Starting the phone control server...","Démarrage du serveur de contrôle du téléphone..."},
             {"إبقاء الربط بالهاتف مفعّلًا أثناء فتح التطبيق: ","Keep phone link enabled while the app is open: ","Garder la liaison téléphone activée pendant l'ouverture : "},
             {"سيبقى الربط يعمل أثناء فتح التطبيق حتى توقفه","The link will keep working while the app is open until you stop it","La liaison restera active tant que l'application est ouverte, jusqu'à l'arrêt"},
             {"سيتوقف الربط عند مغادرة هذه الشاشة قبل اقتران هاتف","The link will stop when leaving this screen before a phone pairs","La liaison s'arrêtera en quittant cet écran avant l'appairage d'un téléphone"},

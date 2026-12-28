@@ -73,17 +73,33 @@ public final class RemoteServer {
         this.pin = savedPin == null ? "" : savedPin;
     }
 
-    public synchronized boolean start() {
-        if (running) return true;
-        localIp = detectLocalIp();
+    /** Generate token/PIN without touching the network (safe on any thread). */
+    public synchronized void ensureCredentials() {
         if (token.isEmpty()) token = randomToken();
         if (pin.isEmpty()) pin = String.format("%06d", random.nextInt(1000000));
-        pinFailures = 0;
-        pinLockedUntilMs = 0;
-        lastClientIp = "";
+    }
+
+    /**
+     * Bind and start accepting. MUST be called off the Android main
+     * thread: creating a ServerSocket on the UI thread throws
+     * NetworkOnMainThreadException (a RuntimeException, not an
+     * IOException) on a real receiver, which closed the app the
+     * moment the phone-control screen opened (v1.10.10 fix).
+     * Never throws: any failure returns false.
+     */
+    public synchronized boolean start() {
+        if (running) return true;
         try {
+            localIp = detectLocalIp();
+            ensureCredentials();
+            pinFailures = 0;
+            pinLockedUntilMs = 0;
+            lastClientIp = "";
             socket = new ServerSocket(PORT);
-        } catch (IOException e) {
+        } catch (Throwable e) {
+            try { if (socket != null) socket.close(); } catch (Throwable ignored) {}
+            socket = null;
+            running = false;
             return false;
         }
         running = true;
@@ -152,7 +168,7 @@ public final class RemoteServer {
                     }
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
         return fallback.isEmpty() ? "127.0.0.1" : fallback;
     }
 
@@ -165,7 +181,7 @@ public final class RemoteServer {
                 }, "xconn-remote-client");
                 t.setDaemon(true);
                 t.start();
-            } catch (IOException e) {
+            } catch (Throwable e) {
                 if (running) {
                     try { Thread.sleep(200); } catch (InterruptedException ignored) {}
                 }
@@ -318,8 +334,8 @@ public final class RemoteServer {
             out.write(bytes);
             out.flush();
             client.close();
-        } catch (Exception ignored) {
-            try { client.close(); } catch (Exception ignored2) {}
+        } catch (Throwable ignored) {
+            try { client.close(); } catch (Throwable ignored2) {}
         }
     }
 

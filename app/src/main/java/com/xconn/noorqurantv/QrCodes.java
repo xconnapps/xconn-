@@ -45,7 +45,8 @@ public final class QrCodes {
             Bitmap bmp = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888);
             bmp.setPixels(pixels, 0, dim, 0, 0, dim, dim);
             return bmp;
-        } catch (Exception e) {
+        } catch (Throwable e) {
+            // Never let QR generation close the app (v1.10.10).
             return null;
         }
     }
