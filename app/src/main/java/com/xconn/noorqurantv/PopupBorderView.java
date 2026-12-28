@@ -16,6 +16,8 @@ import android.view.View;
  * hidden/detached, static when animation is disabled in Settings.
  */
 public class PopupBorderView extends View {
+    // v1.10.13: completely static border on the player screen.
+    public static volatile boolean freezeAnimation = false;
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
@@ -37,6 +39,7 @@ public class PopupBorderView extends View {
     }
 
     private boolean animationEnabled() {
+        if (freezeAnimation) return false;
         try { return Prefs.animationOn(getContext()); } catch (Exception e) { return true; }
     }
     private void refresh() {
@@ -170,6 +173,6 @@ public class PopupBorderView extends View {
             canvas.drawCircle(cx, cy, 2.2f * d, fill);
         }
 
-        if (running) postInvalidateDelayed(50); // v1.10.11: ~20fps
+        if (running && !freezeAnimation) postInvalidateDelayed(50); // v1.10.11: ~20fps
     }
 }

@@ -1,11 +1,8 @@
 package com.xconn.noorqurantv;
 
 import android.content.Context;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
-import android.os.Build;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
 import java.util.Locale;
@@ -25,7 +22,6 @@ public final class PopupAudio {
     private static MediaPlayer mp;
     private static TextToSpeech tts;
     private static AudioManager audioManager;
-    private static AudioFocusRequest focusRequest;
     private static int generation = 0;
     private static float volume = 0.65f;
     public static volatile String lastStatus = "";
@@ -55,6 +51,10 @@ public final class PopupAudio {
     private static void playInner(Context ctx, String audioUrl, String ttsText) {
         stopLocked();
         if (!Prefs.popupAudioOn(ctx)) return;
+        // v1.10.13: popup sound never interrupts a recitation.
+        try {
+            if (Player.isPlaying() || Player.isPreparing()) return;
+        } catch (Throwable ignored) {}
         int pct = Prefs.popupVolumePercent(ctx);
         if (pct <= 0) return; // muted
         volume = pct / 100f;
@@ -94,38 +94,20 @@ public final class PopupAudio {
     }
 
     private static boolean requestFocus(Context ctx) {
+        // v1.10.13: simplest focus request, as in Player.
         try {
             audioManager = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
             if (audioManager == null) return true;
-            int result;
-            if (Build.VERSION.SDK_INT >= 26) {
-                AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build();
-                focusRequest = new AudioFocusRequest.Builder(
-                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                        .setAudioAttributes(attrs)
-                        .setOnAudioFocusChangeListener(FOCUS)
-                        .build();
-                result = audioManager.requestAudioFocus(focusRequest);
-            } else {
-                result = audioManager.requestAudioFocus(FOCUS, AudioManager.STREAM_MUSIC,
-                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
-            }
+            int result = audioManager.requestAudioFocus(FOCUS,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
             return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-        } catch (Exception e) { return true; }
+        } catch (Throwable e) { return true; }
     }
 
     private static void abandonFocus() {
         try {
-            if (audioManager == null) return;
-            if (Build.VERSION.SDK_INT >= 26 && focusRequest != null) {
-                audioManager.abandonAudioFocusRequest(focusRequest);
-                focusRequest = null;
-            } else {
-                audioManager.abandonAudioFocus(FOCUS);
-            }
+            if (audioManager != null) audioManager.abandonAudioFocus(FOCUS);
         } catch (Throwable ignored) {}
     }
 
@@ -133,20 +115,9 @@ public final class PopupAudio {
         if (!requestFocus(ctx)) return;
         try {
             mp = new MediaPlayer();
-            if (Build.VERSION.SDK_INT >= 21) {
-                mp.setAudioAttributes(new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build());
-            } else {
-                mp.setAudioStreamType(AudioManager.STREAM_MUSIC);
-            }
             mp.setVolume(volume, volume);
-            // Headers help some CDNs/firmwares that reject bare MediaPlayer.
-            java.util.Map<String, String> headers = new java.util.HashMap<>();
-            headers.put("User-Agent", "Mozilla/5.0 (Android TV) XconnNoorQuranTV");
-            try { mp.setDataSource(ctx, android.net.Uri.parse(url), headers); }
-            catch (Exception e) { mp.setDataSource(url); }
+            // v1.10.13: plain data source, no attributes/headers.
+            mp.setDataSource(url);
             mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(MediaPlayer p) {
                     synchronized (PopupAudio.class) {
@@ -192,7 +163,7 @@ public final class PopupAudio {
                 }
             });
             mp.prepareAsync();
-        } catch (Exception e) {
+        } catch (Throwable e) {
             synchronized (PopupAudio.class) {
                 if (gen == generation && ttsText != null && !ttsText.trim().isEmpty()) {
                     speak(ctx, ttsText.trim(), gen);

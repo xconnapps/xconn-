@@ -38,6 +38,8 @@ public class OrnateButton extends Button {
     private boolean ticking = false;
     // v1.10.12: player screen while playing — focus frame ~7fps.
     public static volatile boolean slowMode = false;
+    // v1.10.13: completely static frame on the player screen.
+    public static volatile boolean freezeAnimation = false;
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             ticking = false;
@@ -50,7 +52,7 @@ public class OrnateButton extends Button {
     }
     private boolean frameHot() { return phone ? isPressed() : (isFocused() || isPressed()); }
     private boolean shouldAnimateFrame() {
-        return animationEnabled() && isAttachedToWindow()
+        return !freezeAnimation && animationEnabled() && isAttachedToWindow()
                 && getVisibility() == VISIBLE && getWindowVisibility() == VISIBLE
                 && (phone ? isPressed() : isFocused());
     }

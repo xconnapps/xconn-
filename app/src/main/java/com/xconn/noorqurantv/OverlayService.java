@@ -20,6 +20,10 @@ public class OverlayService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
+    @Override public void onCreate() {
+        super.onCreate();
+        try { CrashLog.install(this); } catch (Throwable ignored) {}
+    }
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         try { return onStartCommandInner(intent, flags, startId); }
         catch (Throwable t) { try { stopSelf(); } catch (Throwable ignored) {} return START_NOT_STICKY; }

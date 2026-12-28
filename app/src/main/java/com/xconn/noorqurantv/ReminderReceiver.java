@@ -12,7 +12,10 @@ import android.provider.Settings;
 
 public class ReminderReceiver extends BroadcastReceiver {
     @Override public void onReceive(final Context ctx, Intent intent) {
-        try { onReceiveInner(ctx, intent); } catch (Throwable ignored) {}
+        try { CrashLog.install(ctx); } catch (Throwable ignored) {}
+        try { onReceiveInner(ctx, intent); } catch (Throwable t) {
+            try { CrashLog.record(ctx, "منبّه تذكير", t); } catch (Throwable ignored) {}
+        }
     }
     private void onReceiveInner(final Context ctx, Intent intent) {
         Lang.code(ctx);
@@ -74,19 +77,44 @@ public class ReminderReceiver extends BroadcastReceiver {
 
     private void show(Context ctx, String type, String title, String body, String action, int openItem,
                       String audioUrl, String ttsText) {
-        boolean shownAsOverlay = false;
-        if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx)) {
+        boolean shown = false;
+        boolean canOverlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx);
+        // v1.10.13 root fix (Ali: duas never appeared in the popup):
+        // startService() from a background alarm throws
+        // IllegalStateException on Android 8+, so the overlay strip
+        // silently never started whenever the app was not in the
+        // foreground, leaving only a notification receivers don't
+        // show. With the overlay permission the app may launch the
+        // popup activity from the background, so do that first.
+        if (canOverlay) {
+            try {
+                Intent popup = new Intent(ctx, PopupActivity.class);
+                popup.putExtra("type", type); popup.putExtra("title", title);
+                popup.putExtra("body", body); popup.putExtra("action", action);
+                popup.putExtra("open_item", openItem);
+                popup.putExtra("audio_url", audioUrl);
+                popup.putExtra("tts_text", ttsText);
+                popup.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                ctx.startActivity(popup);
+                shown = true;
+            } catch (Throwable t) {
+                try { CrashLog.record(ctx, "فتح النافذة المنبثقة", t); }
+                catch (Throwable ignored) {}
+            }
+        }
+        if (!shown && canOverlay) {
             try {
                 Intent svc = new Intent(ctx, OverlayService.class);
                 svc.putExtra("type", type); svc.putExtra("title", title); svc.putExtra("body", body);
                 svc.putExtra("action", action); svc.putExtra("open_item", openItem);
                 svc.putExtra("audio_url", audioUrl); svc.putExtra("tts_text", ttsText);
                 ctx.startService(svc);
-                shownAsOverlay = true;
-            } catch (Exception ignored) {}
+                shown = true;
+            } catch (Throwable ignored) {}
         }
         // Notification with full-screen intent as fallback / companion
-        try { notify(ctx, type, title, body, action, openItem, audioUrl, ttsText, !shownAsOverlay); } catch (Exception ignored) {}
+        try { notify(ctx, type, title, body, action, openItem, audioUrl, ttsText, !shown); } catch (Throwable ignored) {}
     }
 
     private void notify(Context ctx, String type, String title, String body, String action,

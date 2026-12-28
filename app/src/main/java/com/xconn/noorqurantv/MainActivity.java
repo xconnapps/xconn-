@@ -226,6 +226,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // v1.10.13: record last unexpected close/error for Settings.
+        try { CrashLog.install(this); } catch (Throwable ignored) {}
         Lang.code(this);
         final long startNs = System.nanoTime();
         // v1.10.2: open to everyone on any device — no device lock,
@@ -249,15 +251,25 @@ public class MainActivity extends Activity {
                 try { refreshPlayerScreen(); } catch (Throwable ignored) {}
             } }); }
             @Override public void onError(final String m) { ui.post(new Runnable() { @Override public void run() {
-                try { toast(m); refreshPlayerBar(); } catch (Throwable ignored) {}
+                try {
+                    toast(m); refreshPlayerBar();
+                    // Show the clear message + retry on the player
+                    // screen itself; never close the app (v1.10.13).
+                    if ("player".equals(currentScreen)) show("player", false);
+                } catch (Throwable ignored) {}
             } }); }
         });
-        try { Scheduler.scheduleAll(this); } catch (Exception ignored) {}
-        if (Prefs.hisnPopupOn(this)) io.execute(new Runnable() {
-            @Override public void run() { Api.prefetchHisnNext(MainActivity.this); }
+        // v1.10.13 startup sweep: alarm scheduling off the main
+        // thread, no Hisn network prefetch at launch, and no
+        // notification-permission prompt on a receiver.
+        io.execute(new Runnable() {
+            @Override public void run() {
+                try { Scheduler.scheduleAll(MainActivity.this); }
+                catch (Throwable ignored) {}
+            }
         });
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
-            try { requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7); } catch (Exception ignored) {}
+        if (phoneMode && Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            try { requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 7); } catch (Throwable ignored) {}
         }
         String openScreen = getIntent() != null ? getIntent().getStringExtra("open_screen") : null;
         String openCat = getIntent() != null ? getIntent().getStringExtra("open_category") : null;
@@ -271,9 +283,10 @@ public class MainActivity extends Activity {
             show("adhkarCategory", false);
         } else if (!Prefs.cityConfirmed(this)) show("setup", false); else show("home", false);
         startClockTicker();
-        // TV side of the local link: if Ali enabled it, the link server
-        // runs while the app is open so the paired phone can connect.
-        if (!phoneMode && Prefs.linkServerEnabled(this)) startRemoteServerAsync(false);
+        // v1.10.13: the phone-link server no longer auto-starts at
+        // launch (removed from the playback path as a suspect in
+        // the closing reports); it starts only when the user opens
+        // the phone-control screen.
         // v1.10.8: automatic online update check at EVERY launch
         // (no 8-hour throttle anymore — that hid new releases until
         // the user checked manually in Settings). The dialog itself
@@ -359,6 +372,9 @@ public class MainActivity extends Activity {
                     android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             OrnateButton.slowMode = false;
             OrnamentFrames.slowMode = false;
+            OrnateButton.freezeAnimation = false;
+            OrnamentFrames.freezeAnimation = false;
+            PopupBorderView.freezeAnimation = false;
             exitPlayerFullscreen();
         } catch (Throwable ignored) {}
         clockTicking = false;
@@ -717,7 +733,9 @@ public class MainActivity extends Activity {
                     }
                 } catch (Throwable ignored) {
                 } finally {
-                    if (clockTicking && !exiting && !isFinishing())
+                    // v1.10.13: no 1s loop while hidden; onResume
+                    // restarts it.
+                    if (clockTicking && activityResumed && !exiting && !isFinishing())
                         ui.postDelayed(this, 1000);
                     else clockTicking = false;
                 }
@@ -746,6 +764,13 @@ public class MainActivity extends Activity {
             if (ornamentView != null) ornamentView.setSlowMode(slow);
             OrnateButton.slowMode = slow;
             OrnamentFrames.slowMode = slow;
+            // v1.10.13: ornament animation completely static on the
+            // player screen — audio first, nothing else moving.
+            boolean freeze = "player".equals(currentScreen);
+            if (ornamentView != null) ornamentView.setFrozen(freeze);
+            OrnateButton.freezeAnimation = freeze;
+            OrnamentFrames.freezeAnimation = freeze;
+            PopupBorderView.freezeAnimation = freeze;
         } catch (Throwable ignored) {}
     }
 
@@ -831,7 +856,7 @@ public class MainActivity extends Activity {
             playerFsControls.setBackgroundColor(Color.argb(190, 4, 4, 4));
             playerFsControls.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
                     Ui.dp(this, 10), Ui.dp(this, 6));
-            Button prev = Ui.button(this, Lang.t(this, "prev_surah"), 12);
+            Button prev = Ui.button(this, Lang.t(this, "prev_surah"), phoneMode ? 12 : 11);
             prev.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     Player.savePosition(MainActivity.this);
@@ -846,7 +871,7 @@ public class MainActivity extends Activity {
                     Player.toggle(); showPlayerFsControls();
                 }
             });
-            Button next = Ui.button(this, Lang.t(this, "next_surah"), 12);
+            Button next = Ui.button(this, Lang.t(this, "next_surah"), phoneMode ? 12 : 11);
             next.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     Player.savePosition(MainActivity.this);
@@ -914,11 +939,33 @@ public class MainActivity extends Activity {
         if ("phone".equals(screen)) {
             try { showInner(screen, push); }
             catch (Throwable t) {
+                try { CrashLog.record(this, "فتح شاشة الهاتف", t); }
+                catch (Throwable ignored) {}
                 try { phoneFallbackScreen(); } catch (Throwable ignored) {}
             }
             return;
         }
-        showInner(screen, push);
+        // v1.10.13 whole-app sweep: NO screen may close the app.
+        // A screen-build failure records the cause and falls back
+        // to a minimal message with a way home.
+        try { showInner(screen, push); }
+        catch (Throwable t) {
+            try { CrashLog.record(this, "فتح شاشة " + screen, t); }
+            catch (Throwable ignored) {}
+            try {
+                currentScreen = screen;
+                content.removeAllViews();
+                content.addView(heading(Lang.s("تعذّر عرض هذه الشاشة")));
+                content.addView(body(Lang.s("حدث خطأ أثناء عرض الشاشة وسُجّل في الإعدادات. الصوت إن كان يعمل لم يتوقف.")));
+                Button homeBtn = Ui.button(this, Lang.t(this, "home"), 14);
+                homeBtn.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { show("home", false); }
+                });
+                content.addView(homeBtn, Ui.lp(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        Ui.dp(this, phoneMode ? 52 : 42), Ui.dp(this, 3)));
+            } catch (Throwable ignored) {}
+        }
     }
     private void phoneFallbackScreen() {
         currentScreen = "phone";
@@ -1442,11 +1489,16 @@ public class MainActivity extends Activity {
         final int[] next = {0};
         final Runnable batch = new Runnable() {
             @Override public void run() {
+              try {
                 if (gen != gridGen) return;
                 int end = Math.min(items.size(), next[0] + 40);
                 for (int i = next[0]; i < end; i++) addToGrid(g, items.get(i), heightDp);
                 next[0] = end;
                 if (end < items.size()) g.postDelayed(this, 30);
+              } catch (Throwable t) {
+                try { CrashLog.record(MainActivity.this, "بناء قائمة", t); }
+                catch (Throwable ignored) {}
+              }
             }
         };
         batch.run();
@@ -1514,7 +1566,7 @@ public class MainActivity extends Activity {
         content.addView(setupHero, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 6)));
         content.addView(body(phoneMode ? Lang.s("يعمل التطبيق على هاتفك باللمس، وعلى الرسيفر والشاشة بالريموت بنفس الشكل.") : Lang.s("هذا التطبيق مصمم لجهاز Android TV Box ويعمل بالريموت.")));
-        content.addView(body(Lang.s("لمدينة مواقيت الصلاة: لا يستطيع أندرويد قراءة المدينة المختارة داخل تطبيق الطقس في الرسيفر مباشرة، لذلك اقترحنا مدينة من المنطقة الزمنية للجهاز. أكّدها أو اختر مدينتك يدويًا، ويمكنك تعديلها لاحقًا من الإعدادات.")));
+        content.addView(body(Lang.s("لمدينة مواقيت الصلاة: حدّد مدينتك تلقائيًا من الإنترنت أو اخترها يدويًا، ويمكنك تعديلها لاحقًا من الإعدادات.")));
         content.addView(heading(Lang.s("المدينة المقترحة: ") + suggested.label()));
         LinearLayout row = Ui.row(this);
         Button confirm = Ui.button(this, Lang.s("تأكيد هذه المدينة"), 13);
@@ -1920,11 +1972,11 @@ public class MainActivity extends Activity {
         panelFrame.setBackgroundResource(R.drawable.hero_bg);
         LinearLayout panel = Ui.column(this);
         if (phoneMode) panel.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 8));
-        else panel.setPadding(Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 10));
-        TextView reciterTop = Ui.text(this, r.reciterName + "  •  " + r.subLabel(), 14, Ui.GOLD, true);
+        else panel.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 5));
+        TextView reciterTop = Ui.text(this, r.reciterName + "  •  " + r.subLabel(), phoneMode ? 14 : 12, Ui.GOLD, true);
         reciterTop.setGravity(Gravity.CENTER);
         panel.addView(reciterTop);
-        TextView surahTop = Ui.text(this, Lang.s("سورة ") + Lang.surahName(surah), 17, Ui.TEXT, true);
+        TextView surahTop = Ui.text(this, Lang.s("سورة ") + Lang.surahName(surah), phoneMode ? 17 : 15, Ui.TEXT, true);
         surahTop.setGravity(Gravity.CENTER);
         panel.addView(surahTop);
 
@@ -1937,7 +1989,7 @@ public class MainActivity extends Activity {
             @Override public void onTogglePlay() { Player.savePosition(MainActivity.this); Player.toggle(); }
         });
         panel.addView(lightProgress, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 62 : 64)));
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 62 : 40)));
         timeLabel = muted("0:00 / 0:00");
         timeLabel.setGravity(Gravity.CENTER);
         panel.addView(timeLabel);
@@ -1945,7 +1997,7 @@ public class MainActivity extends Activity {
         LinearLayout row = Ui.row(this);
         Button prev = Ui.button(this, Lang.t(this, "prev_surah"), 12);
         prev.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.previous(MainActivity.this); } });
-        playButton = Ui.button(this, Player.isPreparing() ? Lang.t(this, "loading") : (Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play")), 14);
+        playButton = Ui.button(this, Player.isPreparing() ? Lang.t(this, "loading") : (Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play")), phoneMode ? 14 : 12);
         playButton.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.toggle(); } });
         Button next = Ui.button(this, Lang.t(this, "next_surah"), 12);
         next.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.next(MainActivity.this); } });
@@ -1957,7 +2009,7 @@ public class MainActivity extends Activity {
                 fav.setText(added ? "★" : "☆");
             }
         });
-        Button read = Ui.button(this, Lang.t(this, "read_surah"), 12);
+        Button read = Ui.button(this, Lang.t(this, "read_surah"), phoneMode ? 12 : 11);
         read.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { selectedSurah = Player.surah() > 0 ? Player.surah() : selectedSurah; show("reading", true); }
         });
@@ -1978,7 +2030,7 @@ public class MainActivity extends Activity {
 
         LinearLayout row2 = Ui.row(this);
         final Button dimBtn = Ui.button(this, Lang.s("تعتيم") + ": "
-                + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 12);
+                + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), phoneMode ? 12 : 11);
         dimBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean now = !Prefs.readingDimOn(MainActivity.this);
@@ -1991,7 +2043,7 @@ public class MainActivity extends Activity {
             }
         });
         final Button fsBtn = Ui.button(this, Lang.s("ملء الشاشة") + ": "
-                + (Prefs.playerFullscreenOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 12);
+                + (Prefs.playerFullscreenOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), phoneMode ? 12 : 11);
         fsBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean now = !Prefs.playerFullscreenOn(MainActivity.this);
@@ -2004,28 +2056,45 @@ public class MainActivity extends Activity {
         row2.addView(dimBtn, Ui.weightLp(1, Ui.dp(this, 3)));
         row2.addView(fsBtn, Ui.weightLp(1, Ui.dp(this, 3)));
         panel.addView(row2);
+        // v1.10.13: clear audio-failure message + retry, in-screen.
+        if (!Player.lastError().isEmpty() && !Player.isPlaying()
+                && !Player.isPreparing()) {
+            TextView err = Ui.text(this, Player.lastError(), 14, Ui.GOLD, true);
+            err.setGravity(Gravity.CENTER);
+            panel.addView(err);
+            final Api.Recitation rr = r; final int ss = surah;
+            Button retryBtn = Ui.button(this, Lang.s("إعادة محاولة التشغيل"), 14);
+            retryBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Player.play(MainActivity.this, rr, ss);
+                    show("player", false);
+                }
+            });
+            panel.addView(retryBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    Ui.dp(this, phoneMode ? 52 : 42), Ui.dp(this, 3)));
+        }
 
         trackStatus = muted(Lang.s("جارٍ تحميل نص السورة وتوقيتات الكلمات..."));
         panel.addView(trackStatus);
         FrameLayout ayahFrame = new FrameLayout(this);
         ayahFrame.setBackgroundResource(R.drawable.panel_bg);
         LinearLayout ayahCol = Ui.column(this);
-        ayahCol.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 12), Ui.dp(this, 8));
-        trackAyahLabel = Ui.text(this, Lang.t(this, "current_ayah"), 13, Ui.GOLD, true);
+        ayahCol.setPadding(Ui.dp(this, 10), Ui.dp(this, phoneMode ? 6 : 3), Ui.dp(this, 10), Ui.dp(this, phoneMode ? 8 : 4));
+        trackAyahLabel = Ui.text(this, Lang.t(this, "current_ayah"), phoneMode ? 13 : 11, Ui.GOLD, true);
         trackAyahLabel.setGravity(Gravity.CENTER);
         ayahCol.addView(trackAyahLabel);
         trackScroll = new ScrollView(this);
         trackScroll.setFocusable(false);
-        trackText = Ui.text(this, "", phoneMode ? 20 : 24, Ui.TEXT, false);
+        trackText = Ui.text(this, "", phoneMode ? 20 : 20, Ui.TEXT, false);
         Fonts.applyQuran(trackText);
         trackText.setGravity(Gravity.CENTER);
         trackText.setLineSpacing(0, 1.5f);
-        trackText.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+        trackText.setPadding(Ui.dp(this, 8), Ui.dp(this, phoneMode ? 6 : 3), Ui.dp(this, 8), Ui.dp(this, phoneMode ? 6 : 3));
         trackScroll.addView(trackText, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         ayahCol.addView(trackScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 148 : 130)));
-        translationText = Ui.text(this, "", 13, Ui.MUTED, false);
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 148 : 76)));
+        translationText = Ui.text(this, "", phoneMode ? 13 : 11, Ui.MUTED, false);
         translationText.setGravity(Gravity.CENTER);
         translationText.setVisibility(Lang.translationId(this) > 0 ? View.VISIBLE : View.GONE);
         ayahCol.addView(translationText);
@@ -2039,17 +2108,24 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         content.addView(panelFrame, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 4)));
-        loadTracking(r, surah);
+        // v1.10.13: audio first and immediately; ayah/word tracking
+        // (network + parsing) is deferred until playback has had
+        // time to start, and its failure can never affect audio.
+        // Fullscreen tracking no longer auto-enters on this screen
+        // (button only); dim stays off unless the user enabled it.
+        final Api.Recitation fr = r; final int fs = surah;
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                try {
+                    if ("player".equals(currentScreen)
+                            && Player.recitation() == fr && Player.surah() == fs)
+                        loadTracking(fr, fs);
+                } catch (Throwable ignored) {}
+            }
+        }, 5000);
         startTrackPolling();
         refreshPlayerScreen();
         applyDim();
-        if (Prefs.playerFullscreenOn(this)) {
-            ui.postDelayed(new Runnable() {
-                @Override public void run() {
-                    if ("player".equals(currentScreen)) enterPlayerFullscreen();
-                }
-            }, 350);
-        }
     }
     private void refreshPlayerScreen() {
         if (!"player".equals(currentScreen)) return;
@@ -2071,14 +2147,14 @@ public class MainActivity extends Activity {
         trackPolling = true;
         ui.postDelayed(new Runnable() {
             @Override public void run() {
-                if (!"player".equals(currentScreen)) { trackPolling = false; return; }
+                if (!"player".equals(currentScreen) || !activityResumed) {
+                    trackPolling = false; return;
+                }
                 try {
-                    if (activityResumed) {
-                        refreshPlayerScreen();
-                        updateHighlight();
-                    }
+                    refreshPlayerScreen();
+                    updateHighlight();
                 } catch (Throwable ignored) {}
-                ui.postDelayed(this, activityResumed ? 150 : 1000);
+                ui.postDelayed(this, 150);
             }
         }, 150);
     }
@@ -2326,9 +2402,8 @@ public class MainActivity extends Activity {
             playerBar.setVisibility(View.GONE);
             return;
         }
-        // Ensure tracking data is loaded even if playback started elsewhere.
-        String key = r.code + "|" + Player.surah();
-        if (!key.equals(trackKey)) loadTracking(r, Player.surah());
+        // v1.10.13: mini-player never triggers a tracking load
+        // (audio first); it shows the ayah only if already loaded.
         playerBar.setVisibility(View.VISIBLE);
         playerBar.setAlpha(0.72f);
         playerBar.setBackgroundColor(android.graphics.Color.argb(Prefs.popupOpacity(this) * 255 / 100, 4, 4, 4));
@@ -3392,10 +3467,8 @@ public class MainActivity extends Activity {
             java.util.List<View> items = new ArrayList<>();
             for (final Data.City c : Data.cities()) items.add(cityCard(c));
             addGridItems(g, items, 52);
-            // Warm the database in the background for instant search.
-            io.execute(new Runnable() {
-                @Override public void run() { Cities.load(MainActivity.this); }
-            });
+            // v1.10.13: no 21MB database warm-up just for opening
+            // this screen; it loads only on an actual search.
             return;
         }
         final TextView loading = muted(Lang.s("جارٍ البحث في قاعدة المدن..."));
@@ -3436,12 +3509,14 @@ public class MainActivity extends Activity {
                         final int[] next = {0};
                         final Runnable batch = new Runnable() {
                             @Override public void run() {
+                              try {
                                 if (gen != gridGen || !"city".equals(currentScreen)) return;
                                 int end = Math.min(found.size(), next[0] + 40);
                                 for (int i = next[0]; i < end; i++)
                                     addToGrid(g, cityCard(found.get(i)), 52);
                                 next[0] = end;
                                 if (end < found.size()) g.postDelayed(this, 30);
+                              } catch (Throwable ignored) {}
                             }
                         };
                         batch.run();
@@ -3525,17 +3600,22 @@ public class MainActivity extends Activity {
             "https://github.com/xconnapps/xconn-/releases/latest/download/XconnNoorQuranTV.apk";
 
     /**
-     * QR panel generated OFF the UI thread (v1.10.12): ZXing
-     * encoding + bitmap allocation on the main thread of a weak,
-     * memory-pressured receiver could stall/kill the app when the
-     * QR screen opened. The panel appears immediately; if
-     * generation fails, the written link/code shows instead.
+     * QR panel, generated IMMEDIATELY and shown big (v1.10.13).
+     * v1.10.12 moved generation onto the single background io
+     * thread; when that thread was busy (recitations/city/
+     * tracking/update fetch) the barcode simply never appeared
+     * and only text showed — Ali: "why did you delete the
+     * barcode?". Encoding a 37-module QR is tiny work, so it is
+     * done synchronously here with size retries; any failure is
+     * recorded (CrashLog) and the written link/code stays BELOW
+     * the barcode, never instead of it.
      */
     private View qrPanel(final String content, int sizeDp, final String fallbackText) {
         LinearLayout holder = Ui.column(this);
         holder.setGravity(Gravity.CENTER_HORIZONTAL);
         final ImageView iv = new ImageView(this);
         iv.setBackgroundColor(Color.WHITE);
+        iv.setScaleType(ImageView.ScaleType.FIT_XY);
         iv.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
         iv.setContentDescription(Lang.s("باركود"));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -3544,37 +3624,29 @@ public class MainActivity extends Activity {
         lp.setMargins(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
         iv.setLayoutParams(lp);
         holder.addView(iv);
-        final TextView fallback = body(fallbackText);
-        fallback.setGravity(Gravity.CENTER);
-        fallback.setVisibility(View.GONE);
-        holder.addView(fallback);
-        final int sizePx = Ui.dp(this, sizeDp);
-        try {
-            io.execute(new Runnable() {
-                @Override public void run() {
-                    Bitmap bmp = null;
-                    try { bmp = QrCodes.bitmap(content, sizePx); }
-                    catch (Throwable ignored) { bmp = null; }
-                    final Bitmap fBmp = bmp;
-                    ui.post(new Runnable() {
-                        @Override public void run() {
-                            try {
-                                if (fBmp != null) iv.setImageBitmap(fBmp);
-                                else {
-                                    iv.setVisibility(View.GONE);
-                                    fallback.setText(Lang.s("تعذّر توليد الباركود؛ استخدم الرابط أو الرمز المكتوب بدلًا منه.")
-                                            + "\n" + fallbackText);
-                                    fallback.setVisibility(View.VISIBLE);
-                                }
-                            } catch (Throwable ignored) {}
-                        }
-                    });
-                }
-            });
-        } catch (Throwable t) {
-            iv.setVisibility(View.GONE);
-            fallback.setVisibility(View.VISIBLE);
+        Bitmap bmp = null;
+        Throwable failure = null;
+        int[] sizes = {Ui.dp(this, sizeDp), 512, 320, 192};
+        for (int sizePx : sizes) {
+            try { bmp = QrCodes.bitmap(content, sizePx); }
+            catch (Throwable t) { failure = t; bmp = null; }
+            if (bmp != null) break;
         }
+        if (bmp != null) {
+            iv.setImageBitmap(bmp);
+        } else {
+            try {
+                CrashLog.record(this, "توليد الباركود", failure);
+            } catch (Throwable ignored) {}
+            iv.setVisibility(View.GONE);
+            TextView err = body(Lang.s("تعذّر توليد الباركود؛ استخدم الرابط أو الرمز المكتوب بدلًا منه."));
+            err.setGravity(Gravity.CENTER);
+            holder.addView(err);
+        }
+        // Written link/code always BELOW the barcode.
+        TextView fallback = muted(fallbackText);
+        fallback.setGravity(Gravity.CENTER);
+        holder.addView(fallback);
         return holder;
     }
 
@@ -4038,7 +4110,7 @@ public class MainActivity extends Activity {
                                 linkStatusView.setText(linkErrorText(e));
                         }
                     });
-                }
+                } catch (Throwable ignored) {}
             }
         }).start();
     }
@@ -4048,7 +4120,9 @@ public class MainActivity extends Activity {
         linkPolling = true;
         ui.postDelayed(new Runnable() {
             @Override public void run() {
-                if (!"link".equals(currentScreen)) { linkPolling = false; return; }
+                if (!"link".equals(currentScreen) || !activityResumed) {
+                    linkPolling = false; return;
+                }
                 try {
                     if (activityResumed) {
                         new Thread(new Runnable() {
@@ -4206,6 +4280,12 @@ public class MainActivity extends Activity {
         sadaqah.setGravity(Gravity.CENTER);
         content.addView(sadaqah);
         content.addView(body(GateMonitor.summaryArabic(this)));
+        // v1.10.13: last recorded error / unexpected close.
+        content.addView(heading(Lang.s("آخر خطأ مسجل")));
+        String lastErr = CrashLog.last(this);
+        content.addView(body(lastErr.isEmpty()
+                ? Lang.s("لا يوجد خطأ مسجل.")
+                : lastErr));
         content.addView(muted(Lang.s("التطبيق متاح للجميع ويعمل على جميع الأجهزة دون حصر على جهاز معين.")));
         if (phoneMode) {
             Button linkBtn = Ui.button(this, Lang.s("الربط بالشاشة (تتبّع ومزامنة)"), 13);
@@ -4280,36 +4360,6 @@ public class MainActivity extends Activity {
         });
         content.addView(ipCityBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         content.addView(ipCityStatus);
-        final TextView weatherStatus = muted(Prefs.weatherStatus(this).isEmpty()
-                ? Lang.s("تطبيق الطقس على رسيفرك: Weather Forecast إصدار 2.2. اضغط الزر لاكتشافه ومحاولة مزامنة المدينة عبر واجهاته العامة فقط؛ اختيارك اليدوي يبقى متاحًا دائمًا.")
-                : Lang.s(Prefs.weatherStatus(this)));
-        Button weatherBtn = Ui.button(this, Lang.s("مزامنة مدينة تطبيق الطقس Weather Forecast"), 13);
-        weatherBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                weatherStatus.setText(Lang.s("جارٍ البحث عن تطبيق الطقس ومحاولة المزامنة..."));
-                io.execute(new Runnable() {
-                    @Override public void run() {
-                        final WeatherCityProvider.Result r = WeatherCityProvider.sync(MainActivity.this);
-                        ui.post(new Runnable() {
-                            @Override public void run() {
-                                if (r.city != null) {
-                                    Prefs.setCity(MainActivity.this, r.city);
-                                    Scheduler.scheduleAll(MainActivity.this);
-                                    updateHeader();
-                                }
-                                Prefs.setWeatherStatus(MainActivity.this, r.statusArabic);
-                                weatherStatus.setText(Lang.s(r.statusArabic));
-                                toast(r.city != null ? Lang.s("تمت مزامنة المدينة: ") + r.city.label()
-                                        : Lang.s("انتهى فحص تطبيق الطقس - راجع الحالة في الإعدادات"));
-                            }
-                        });
-                    }
-                });
-            }
-        });
-        content.addView(weatherBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
-        content.addView(weatherStatus);
-
         final Button methodBtn = Ui.button(this, Lang.s("طريقة الحساب: ") + Lang.s(Prayer.METHODS[Prefs.method(this)]), 13);
         methodBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -4428,7 +4478,7 @@ public class MainActivity extends Activity {
         final String[] duaIntervalLabels = {Lang.s("كل 5 دقائق"), Lang.s("كل 10 دقائق"), Lang.s("كل 15 دقيقة"), Lang.s("كل 30 دقيقة"), Lang.s("كل ساعة")};
         final Button duaIntervalBtn = Ui.button(this,
                 Lang.s("تكرار الأدعية والأذكار: ") + duaIntervalLabels[java.util.Arrays.binarySearch(duaIntervals, Prefs.duaIntervalMin(this)) < 0
-                        ? 2 : java.util.Arrays.binarySearch(duaIntervals, Prefs.duaIntervalMin(this))], 15);
+                        ? 1 : java.util.Arrays.binarySearch(duaIntervals, Prefs.duaIntervalMin(this))], 15);
         duaIntervalBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(MainActivity.this)
@@ -4450,7 +4500,7 @@ public class MainActivity extends Activity {
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
         content.addView(muted(Lang.s("عند التفعيل (الافتراضي) تتناوب أدعية وأذكار حصن المسلم في نافذة الدعاء: ")
                 + Lang.s("ذكر مختلف في كل ظهور بترتيب الكتاب، مع عنوان الباب وزر يفتح الباب والذكر نفسه. ")
-                + Lang.s("الوقت الافتراضي الذي اخترناه: الساعة المحددة أعلاه (7:00 مساءً)، أو كل فترة إن اخترت التكرار. ")
+                + Lang.s("الافتراضي: كل 10 دقائق بالتناوب بين الأدعية المتنوعة وحصن المسلم والآيات، ويستطيع المستخدم تبديل الخيارات بنفسه. ")
                 + Lang.s("عند التعطيل تعود الأدعية القرآنية وأدعية الصلاة المدمجة.")));
         final TextView hisnTestStatus = muted("");
         Button hisnTest = Ui.button(this, Lang.s("تجربة نافذة حصن المسلم الآن (مع فحص الصوت)"), 13);
@@ -4587,7 +4637,7 @@ public class MainActivity extends Activity {
         final String[] ramadanIntervalLabels = {Lang.s("كل 10 دقائق"), Lang.s("كل 15 دقيقة"), Lang.s("كل 30 دقيقة"), Lang.s("كل ساعة")};
         final Button ramadanIntervalBtn = Ui.button(this,
                 Lang.s("فترة تكرار نافذة رمضان: ") + ramadanIntervalLabels[java.util.Arrays.binarySearch(ramadanIntervals, Prefs.ramadanIntervalMin(this)) < 0
-                        ? 3 : java.util.Arrays.binarySearch(ramadanIntervals, Prefs.ramadanIntervalMin(this))], 15);
+                        ? 0 : java.util.Arrays.binarySearch(ramadanIntervals, Prefs.ramadanIntervalMin(this))], 15);
         ramadanIntervalBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(MainActivity.this)
@@ -4713,6 +4763,8 @@ public class MainActivity extends Activity {
     }
     private void maybeAutoCheckUpdatesInner(boolean forceLaunch) {
         if (exiting || isFinishing() || updateChecking) return;
+        // v1.10.13: no update fetch while audio is starting/playing.
+        if (Player.isPlaying() || Player.isPreparing()) return;
         if (!Updater.autoOn(this)) return;
         long now = System.currentTimeMillis();
         if (!forceLaunch && now - lastAutoUpdateAttemptMs < Updater.AUTO_CHECK_MIN_GAP_MS)

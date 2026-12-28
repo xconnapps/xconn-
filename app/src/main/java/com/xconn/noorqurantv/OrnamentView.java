@@ -29,6 +29,14 @@ public class OrnamentView extends View {
         slowMode = slow;
         if (running) invalidate();
     }
+    // v1.10.13: completely static on the player screen (Ali asked
+    // to remove anything that could be the cause of the closing).
+    private boolean frozen = false;
+    public void setFrozen(boolean f) {
+        if (frozen == f) return;
+        frozen = f;
+        refreshAnimation();
+    }
     private final Path diaPath = new Path();
     private final android.graphics.RectF arcRect = new android.graphics.RectF();
     private long startMs = System.currentTimeMillis();
@@ -56,7 +64,7 @@ public class OrnamentView extends View {
         try { return Prefs.animationOn(getContext()); } catch (Exception e) { return true; }
     }
     public void refreshAnimation() {
-        running = !lifecyclePaused && animationEnabled() && isAttachedToWindow() && getVisibility() == VISIBLE;
+        running = !frozen && !lifecyclePaused && animationEnabled() && isAttachedToWindow() && getVisibility() == VISIBLE;
         invalidate();
     }
     /** v1.10.11: MainActivity pauses the full-screen ornament in
@@ -71,12 +79,12 @@ public class OrnamentView extends View {
     @Override protected void onDetachedFromWindow() { running = false; super.onDetachedFromWindow(); }
     @Override protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        running = !lifecyclePaused && animationEnabled() && visibility == VISIBLE && isAttachedToWindow();
+        running = !frozen && !lifecyclePaused && animationEnabled() && visibility == VISIBLE && isAttachedToWindow();
         if (running) invalidate();
     }
     @Override public void setVisibility(int visibility) {
         super.setVisibility(visibility);
-        running = !lifecyclePaused && animationEnabled() && visibility == VISIBLE && isAttachedToWindow();
+        running = !frozen && !lifecyclePaused && animationEnabled() && visibility == VISIBLE && isAttachedToWindow();
         if (running) invalidate();
     }
 

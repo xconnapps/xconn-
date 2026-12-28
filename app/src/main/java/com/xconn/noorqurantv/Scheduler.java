@@ -107,13 +107,21 @@ public final class Scheduler {
         }
         cancel(ctx, 1005);
         if (Prefs.duaOn(ctx) && Prefs.duaMode(ctx) == 0) {
-            // Body is a fallback; with Hisn rotation on, ReminderReceiver
-            // fetches the next Hisn item at fire time (action "hisn").
-            String[] d = Prefs.verseDuaPopupOn(ctx) && Calendar.getInstance().get(Calendar.DAY_OF_YEAR) % 2 == 0
-                    ? verseDuaForSlot(Calendar.getInstance().get(Calendar.DAY_OF_YEAR)) : duaForToday();
+            // Daily mode rotates the same three types by day (Ali):
+            // diverse dua / Hisn adhkar / life verse — Hisn must not
+            // monopolise the popup.
+            int day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
+            int type = day % 3;
+            String[] d; String action = "quranic"; String title = Lang.s("دعاء وذكر");
+            if (type == 1 && Prefs.hisnPopupOn(ctx)) {
+                d = duaForToday(); action = "hisn"; title = Lang.s("حصن المسلم");
+            } else if (type == 2 && Prefs.verseDuaPopupOn(ctx)) {
+                d = verseDuaForSlot(day); title = Lang.s("آية من القرآن");
+            } else {
+                d = duaForToday();
+            }
             setAlarm(ctx, nextDaily(Prefs.duaHour(ctx), Prefs.duaMin(ctx)),
-                    pending(ctx, 1002, TYPE_DUA, Lang.s("دعاء وذكر"), d[0] + "\n" + Lang.s(d[1]),
-                            Prefs.hisnPopupOn(ctx) ? "hisn" : "quranic"));
+                    pending(ctx, 1002, TYPE_DUA, title, d[0] + "\n" + Lang.s(d[1]), action));
         } else if (Prefs.duaOn(ctx)) {
             scheduleDuaInterval(ctx);
         }
@@ -226,19 +234,35 @@ public final class Scheduler {
             while (next <= now) next += intervalMs;
         }
         Prefs.setDuaIntervalNext(ctx, next);
-        // Rotate content by time slot so repeated scheduleAll() keeps same item.
+        // v1.10.13 (Ali): rotate three content types in turn —
+        // diverse duas, Hisn al-Muslim adhkar, and scattered verses
+        // about life matters — advancing within each pool so nothing
+        // repeats nearby. (Before, Hisn action overrode every slot.)
         long slot = next / intervalMs;
-        int verseCount = Prefs.verseDuaPopupOn(ctx) ? Data.VERSE_DUAS.length : 0;
-        String[][] pool = new String[Data.DUAS.length + Data.PRAYER_DUAS.length + verseCount][];
-        System.arraycopy(Data.DUAS, 0, pool, 0, Data.DUAS.length);
-        System.arraycopy(Data.PRAYER_DUAS, 0, pool, Data.DUAS.length, Data.PRAYER_DUAS.length);
-        if (verseCount > 0) System.arraycopy(Data.VERSE_DUAS, 0, pool,
-                Data.DUAS.length + Data.PRAYER_DUAS.length, verseCount);
-        String[] d = pool[(int) (slot % pool.length)];
-        String action = Prefs.hisnPopupOn(ctx) ? "hisn"
-                : (slot % 3 == 0 ? "morning" : (slot % 3 == 1 ? "evening" : "quranic"));
+        long cycle = slot / 3;
+        int type = (int) (slot % 3);
+        String title = Lang.s("دعاء وذكر");
+        String action = "quranic";
+        String[] d;
+        if (type == 1 && Prefs.hisnPopupOn(ctx)) {
+            // Receiver fetches the next Hisn item in book order.
+            d = duaForToday();
+            action = "hisn";
+            title = Lang.s("حصن المسلم");
+        } else if (type == 2 && Prefs.verseDuaPopupOn(ctx)) {
+            String[][] pool = new String[Data.VERSE_DUAS.length + Data.VERSES.length][];
+            System.arraycopy(Data.VERSE_DUAS, 0, pool, 0, Data.VERSE_DUAS.length);
+            System.arraycopy(Data.VERSES, 0, pool, Data.VERSE_DUAS.length, Data.VERSES.length);
+            d = pool[(int) (cycle % pool.length)];
+            title = Lang.s("آية من القرآن");
+        } else {
+            String[][] pool = new String[Data.DUAS.length + Data.PRAYER_DUAS.length][];
+            System.arraycopy(Data.DUAS, 0, pool, 0, Data.DUAS.length);
+            System.arraycopy(Data.PRAYER_DUAS, 0, pool, Data.DUAS.length, Data.PRAYER_DUAS.length);
+            d = pool[(int) (cycle % pool.length)];
+        }
         setAlarm(ctx, next, pending(ctx, 1005, TYPE_DUA_INTERVAL,
-                Lang.s("دعاء وذكر"), d[0] + "\n" + Lang.s(d[1]), action));
+                title, d[0] + "\n" + Lang.s(d[1]), action));
     }
 
     /** Restart the Ramadan interval cadence from now (mode/interval change). */

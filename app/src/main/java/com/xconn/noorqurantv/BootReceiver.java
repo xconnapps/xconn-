@@ -6,6 +6,7 @@ import android.content.Intent;
 
 public class BootReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context ctx, Intent intent) {
+        try { CrashLog.install(ctx); } catch (Throwable ignored) {}
         try { Scheduler.scheduleAll(ctx); } catch (Throwable ignored) {}
     }
 }

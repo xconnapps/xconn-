@@ -225,8 +225,11 @@ public final class OrnamentFrames {
     // v1.10.12: player screen while playing — ayah panel frame
     // drops to ~7fps so hours of playback stay light.
     public static volatile boolean slowMode = false;
+    // v1.10.13: completely static frames on the player screen.
+    public static volatile boolean freezeAnimation = false;
 
     private static boolean animationOn(Context c) {
+        if (freezeAnimation) return false;
         try { return Prefs.animationOn(c); } catch (Exception e) { return true; }
     }
 

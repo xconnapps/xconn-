@@ -13,9 +13,9 @@ public final class Prefs {
     public static boolean cityConfirmed(Context c) { return sp(c).getBoolean("city_confirmed", false); }
     public static Data.City city(Context c) {
         Data.City city = Data.City.parse(sp(c).getString("city", null));
-        if (city != null) return city; // manual selection always wins
-        Data.City weather = WeatherCityProvider.cityFromWeatherApp(c);
-        if (weather != null) return weather;
+        if (city != null) return city; // manual/internet selection wins
+        // v1.10.13: weather-app city sync deleted (Ali); city is
+        // internet (IP) detection or manual choice only.
         return Data.suggestedCityForTimezone(TimeZone.getDefault().getID());
     }
     public static void setCity(Context c, Data.City city) {
@@ -54,11 +54,19 @@ public final class Prefs {
     public static int adhkarMorningMin(Context c) { return sp(c).getInt("adhkar_morning_m", 45); }
     public static int adhkarEveningHour(Context c) { return sp(c).getInt("adhkar_evening_h", 17); }
     public static int adhkarEveningMin(Context c) { return sp(c).getInt("adhkar_evening_m", 45); }
-    // Duas/adhkar popup scheduling: 0 = specific daily time, 1 = every interval.
-    public static int duaMode(Context c) { return sp(c).getInt("dua_mode", 0); }
+    // Duas/adhkar popup scheduling: 0 = specific daily time, 1 = every
+    // interval. v1.10.13 (Ali): default is every 10 minutes; a mode/
+    // interval the user saved themselves is always preserved.
+    public static int duaMode(Context c) {
+        if (sp(c).contains("dua_mode")) {
+            int v = sp(c).getInt("dua_mode", 1);
+            return (v == 0 || v == 1) ? v : 1;
+        }
+        return 1;
+    }
     public static int duaIntervalMin(Context c) {
-        int v = sp(c).getInt("dua_interval_min", 30);
-        return (v == 5 || v == 10 || v == 15 || v == 30 || v == 60) ? v : 30;
+        int v = sp(c).getInt("dua_interval_min", 10);
+        return (v == 5 || v == 10 || v == 15 || v == 30 || v == 60) ? v : 10;
     }
     public static long duaIntervalNext(Context c) { return sp(c).getLong("dua_interval_next", 0); }
     public static void setDuaIntervalNext(Context c, long when) {
@@ -87,20 +95,21 @@ public final class Prefs {
         return m == 0 ? 42 : m == 2 ? 115 : 72;
     }
     public static boolean ramadanOn(Context c) { return ramadanFreqMode(c) != 3; }
-    // Ramadan popup frequency: 0 auto (smart), 1 daily at set time, 2 interval, 3 off.
-    // Default auto; a legacy ramadan_on=false migrates to off.
+    // Ramadan popup frequency: 0 auto (smart), 1 daily at set time, 2
+    // interval, 3 off. v1.10.13 (Ali): default interval every 10
+    // minutes; a saved user choice (or legacy off) is preserved.
     public static int ramadanFreqMode(Context c) {
         if (sp(c).contains("ramadan_freq_mode")) {
-            int v = sp(c).getInt("ramadan_freq_mode", 0);
-            return (v >= 0 && v <= 3) ? v : 0;
+            int v = sp(c).getInt("ramadan_freq_mode", 2);
+            return (v >= 0 && v <= 3) ? v : 2;
         }
-        return sp(c).getBoolean("ramadan_on", true) ? 0 : 3;
+        return sp(c).getBoolean("ramadan_on", true) ? 2 : 3;
     }
     public static int ramadanDailyHour(Context c) { return sp(c).getInt("ramadan_daily_h", 20); }
     public static int ramadanDailyMin(Context c) { return sp(c).getInt("ramadan_daily_m", 0); }
     public static int ramadanIntervalMin(Context c) {
-        int v = sp(c).getInt("ramadan_interval_min", 60);
-        return (v == 10 || v == 15 || v == 30 || v == 60) ? v : 60;
+        int v = sp(c).getInt("ramadan_interval_min", 10);
+        return (v == 10 || v == 15 || v == 30 || v == 60) ? v : 10;
     }
     public static long ramadanIntervalNext(Context c) { return sp(c).getLong("ramadan_interval_next", 0); }
     public static void setRamadanIntervalNext(Context c, long when) {
@@ -127,8 +136,6 @@ public final class Prefs {
         int v = sp(c).getInt("ramadan_adjust", 0);
         return Math.max(-1, Math.min(1, v));
     }
-    public static String weatherStatus(Context c) { return sp(c).getString("weather_status", ""); }
-    public static void setWeatherStatus(Context c, String s) { sp(c).edit().putString("weather_status", s).apply(); }
     public static void setBool(Context c, String k, boolean v) { sp(c).edit().putBoolean(k, v).apply(); }
     public static void setInt(Context c, String k, int v) { sp(c).edit().putInt(k, v).apply(); }
 
