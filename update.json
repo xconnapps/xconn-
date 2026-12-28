@@ -1,20 +1,26 @@
 {
-  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.7/XconnNoorQuranTV.apk",
-  "versionCode": 21,
-  "versionName": "1.10.7",
+  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.8/XconnNoorQuranTV.apk",
+  "versionCode": 22,
+  "versionName": "1.10.8",
   "mandatory": true,
   "releaseDate": "2026-12-28",
-  "sha256": "58e28f8908d115792a5642186864186cf780821ddb8ed7be2db64369923d920f",
-  "notesAr": "1.10.7: اتجاه حركة شريط النافذة المنبثقة يتبع لغة الواجهة: العربية من اليمين لليسار كما هي، والإنجليزية والفرنسية من اليسار لليمين عكس العربية، ويشمل الشريط المصغّر لآية المشغّل، مع بقاء الخط الأصغر والحركة البطيئة افتراضيًا. تحديث إجباري.",
-  "notesEn": "1.10.7: Popup-strip scrolling now follows the interface language: Arabic right-to-left as before, English and French left-to-right, the opposite of Arabic, including the mini player ayah strip, keeping the smaller font and slow scrolling by default. Mandatory update.",
-  "notesFr": "1.10.7 : Le défilement du bandeau popup suit désormais la langue de l'interface : arabe de droite à gauche comme avant, anglais et français de gauche à droite, à l'inverse de l'arabe, y compris le mini-bandeau du verset du lecteur, avec police plus petite et défilement lent par défaut. Mise à jour obligatoire.",
+  "sha256": "ed824bfa40ff727db2b28c2df2fdcefc44975e740c535e53d6e31860d4d08ca8",
+  "notesAr": "1.10.8: عند توفر إصدار جديد تظهر نافذة التحديث تلقائيًا في الواجهة الرئيسية دون الذهاب للإعدادات أو التحقق يدويًا؛ يفحص التطبيق عند كل تشغيل وعند العودة للرئيسية وكل 15 دقيقة أثناء فتحه. تحديث إجباري.",
+  "notesEn": "1.10.8: When a new version is available, the update window now appears automatically on the home screen without opening Settings or checking manually; the app checks at every startup, on returning home, and every 15 minutes while open. Mandatory update.",
+  "notesFr": "1.10.8 : Quand une nouvelle version est disponible, la fenêtre de mise à jour apparaît automatiquement sur l'écran d'accueil sans ouvrir les Réglages ni vérifier manuellement ; l'application vérifie à chaque démarrage, au retour à l'accueil et toutes les 15 minutes. Mise à jour obligatoire.",
   "changelogAr": [
-    "اتجاه حركة شريط النافذة المنبثقة يتبع لغة الواجهة: العربية من اليمين لليسار كما هي، وعند التبديل للإنجليزية أو الفرنسية تصبح الحركة من اليسار لليمين عكس العربية (بداية النص عند الطرف الأيسر وتقدّم القراءة لليمين)، ويشمل الشريط المصغّر لآية المشغّل، ويُطبّق الاتجاه الجديد فورًا عند تبديل اللغة، مع بقاء الخط الأصغر والسرعة البطيئة الافتراضية"
+    "نافذة التحديث تأتي في الواجهة الرئيسية تلقائيًا عند توفر إصدار جديد، دون الحاجة لدخول الإعدادات أو ضغط التحقق يدويًا (كان الفحص التلقائي مخنوقًا بمرة كل 8 ساعات عند التشغيل فقط)",
+    "فحص تلقائي عند كل تشغيل للتطبيق، وعند كل عودة للواجهة الرئيسية (بفاصل حماية دقيقة بين الجلبات)، وعند العودة للتطبيق من الخلفية، وكل 15 دقيقة أثناء بقائه مفتوحًا",
+    "لا تظهر النافذة فوق البث بملء الشاشة، والتحديث الاختياري لا يقاطع تشغيلًا جاريًا بل ينتظر الرئيسية ولا يزعج أكثر من مرة في الجلسة؛ الإجباري يظهر في الرئيسية/عند بدء التشغيل، مع بقاء الفحص اليدوي ومفتاح التحقق التلقائي كما هما"
   ],
   "changelogEn": [
-    "Popup-strip scrolling follows the interface language: Arabic right-to-left as before, and switching to English or French makes it scroll left-to-right, the opposite of Arabic (sentence start at the left edge, reading progressing rightwards), including the mini player ayah strip; the new direction applies immediately on language switch, keeping the smaller font and slow default speed"
+    "The update window now comes to the home screen automatically when a new version is available, without opening Settings or checking manually (automatic check was throttled to once every 8 hours at startup only)",
+    "Automatic check at every app startup, on every return to the home screen (with a one-minute anti-hammer gap between fetches), on returning to the app, and every 15 minutes while it stays open",
+    "Never over live fullscreen, and an optional update never interrupts playback—it waits for the home screen and prompts at most once per session; a mandatory update shows on home/startup, with manual check and the automatic-check toggle unchanged"
   ],
   "changelogFr": [
-    "Le défilement du bandeau popup suit la langue de l'interface : arabe de droite à gauche comme avant, et le passage à l'anglais ou au français le fait défiler de gauche à droite, à l'inverse de l'arabe (début du texte au bord gauche, lecture progressant vers la droite), y compris le mini-bandeau du verset du lecteur ; la nouvelle direction s'applique immédiatement au changement de langue, avec police plus petite et vitesse lente par défaut"
+    "La fenêtre de mise à jour arrive automatiquement sur l'écran d'accueil quand une nouvelle version est disponible, sans ouvrir les Réglages ni vérifier manuellement (la vérification automatique était limitée à une fois toutes les 8 heures au démarrage)",
+    "Vérification automatique à chaque démarrage, à chaque retour à l'écran d'accueil (avec une minute de protection entre les requêtes), au retour dans l'application et toutes les 15 minutes pendant qu'elle reste ouverte",
+    "Jamais par-dessus le direct en plein écran, et une mise à jour facultative n'interrompt pas la lecture : elle attend l'écran d'accueil et ne s'affiche qu'une fois par session ; une mise à jour obligatoire s'affiche à l'accueil/au démarrage, vérification manuelle et interrupteur automatique inchangés"
   ]
 }

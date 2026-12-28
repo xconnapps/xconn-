@@ -106,6 +106,13 @@ public class MainActivity extends Activity {
     // in-app update state (v1.6)
     private Dialog updateDialog;
     private boolean updateChecking = false;
+    // v1.10.8: automatic update prompt on the home screen (Ali's
+    // request) instead of having to open Settings and check manually.
+    private Updater.Info pendingUpdateInfo;
+    private int updatePromptedVersionSession = 0;
+    private long lastAutoUpdateAttemptMs = 0;
+    private boolean activityResumed = false;
+    private boolean firstResumeDone = false;
     private boolean updateDownloading = false;
     private final AtomicBoolean updateDownloadCancelled = new AtomicBoolean(false);
     private TextView updateStatusView;
@@ -188,13 +195,16 @@ public class MainActivity extends Activity {
         // TV side of the local link: if Ali enabled it, the link server
         // runs while the app is open so the paired phone can connect.
         if (!phoneMode && Prefs.linkServerEnabled(this)) startRemoteServer();
-        // Automatic online update check on launch (throttled in Updater).
+        // v1.10.8: automatic online update check at EVERY launch
+        // (no 8-hour throttle anymore — that hid new releases until
+        // the user checked manually in Settings). The dialog itself
+        // is deferred to the home screen by maybeShowPendingUpdate().
+        // Stamp the attempt now so the initial show("home") does not
+        // fetch twice; returning home later re-checks (1-minute gap).
+        lastAutoUpdateAttemptMs = System.currentTimeMillis();
         ui.postDelayed(new Runnable() {
-            @Override public void run() {
-                if (!exiting && !"setup".equals(currentScreen) && Updater.autoCheckDue(MainActivity.this))
-                    checkForUpdates(false);
-            }
-        }, 2500);
+            @Override public void run() { maybeAutoCheckUpdates(true); }
+        }, 1500);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -211,6 +221,25 @@ public class MainActivity extends Activity {
             if (openCat != null && !openCat.isEmpty()) adhkarCategory = openCat;
             show("adhkarCategory", true);
         }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        activityResumed = true;
+        if (!firstResumeDone) { firstResumeDone = true; return; }
+        // Returning to the app: re-check (1-minute gap) and surface a
+        // pending update on the home screen without Settings.
+        ui.postDelayed(new Runnable() {
+            @Override public void run() {
+                maybeShowPendingUpdate();
+                maybeAutoCheckUpdates(false);
+            }
+        }, 400);
+    }
+
+    @Override protected void onPause() {
+        activityResumed = false;
+        super.onPause();
     }
 
     @Override protected void onDestroy() {
@@ -490,6 +519,14 @@ public class MainActivity extends Activity {
                         && miniAyahText != null) miniAyahText.setTickerText(currentAyahPlainText());
                 if ("ramadan".equals(currentScreen) && ramadanCountText != null)
                     ramadanCountText.setText(Ramadan.countdownText(Ramadan.info(MainActivity.this)));
+                // v1.10.8: surface a deferred update once the home
+                // screen is free (fullscreen exited / playback stopped),
+                // and re-check every 15 minutes while open/foreground.
+                maybeShowPendingUpdate();
+                if (activityResumed && Updater.autoOn(MainActivity.this)
+                        && System.currentTimeMillis() - lastAutoUpdateAttemptMs
+                                >= Updater.AUTO_CHECK_PERIODIC_MS)
+                    maybeAutoCheckUpdates(false);
                 ui.postDelayed(this, 1000);
             }
         }, 1000);
@@ -533,6 +570,17 @@ public class MainActivity extends Activity {
         else if ("live".equals(screen)) screenLive();
         refreshPlayerBar();
         updateHeader();
+        if ("home".equals(screen)) {
+            // v1.10.8: every return to the main interface re-checks
+            // for a new release (1-minute anti-hammer gap) and shows
+            // the update window here, not buried in Settings.
+            ui.postDelayed(new Runnable() {
+                @Override public void run() {
+                    maybeShowPendingUpdate();
+                    maybeAutoCheckUpdates(false);
+                }
+            }, 400);
+        }
         if (!phoneMode) content.post(new Runnable() {
             @Override public void run() {
                 View f = findFirstFocusable(content);
@@ -3093,7 +3141,7 @@ public class MainActivity extends Activity {
                 boolean on = !Updater.autoOn(MainActivity.this);
                 Updater.setAutoOn(MainActivity.this, on);
                 updateAutoBtn.setText(Lang.s("التحقق التلقائي من التحديثات: ") + (on ? Lang.s("مفعّل") : Lang.s("معطّل")));
-                toast(on ? Lang.s("سيتحقق التطبيق من التحديثات تلقائيًا عند التشغيل")
+                toast(on ? Lang.s("سيتحقق التطبيق من التحديثات تلقائيًا عند التشغيل وفي الواجهة الرئيسية")
                         : Lang.s("أُوقف التحقق التلقائي؛ يمكنك التحقق يدويًا في أي وقت"));
             }
         });
@@ -3106,7 +3154,7 @@ public class MainActivity extends Activity {
         updateStatusView = muted(updateStatusText());
         content.addView(updateStatusView);
         content.addView(muted(Lang.s("يتحقق التطبيق عبر الإنترنت من مستودع GitHub الرسمي (xconnapps/xconn-) ")
-                + Lang.s("عند التشغيل مرة كل 8 ساعات كحد أقصى إن كان التحقق التلقائي مفعّلًا. ")
+                + Lang.s("عند كل تشغيل وعند العودة للواجهة الرئيسية وكل 15 دقيقة أثناء فتح التطبيق إن كان التحقق التلقائي مفعّلًا، وتظهر نافذة التحديث في الواجهة الرئيسية تلقائيًا. ")
                 + Lang.s("عند توفر إصدار جديد تظهر نافذة بجميع إضافاته ومميزاته، ويمكنك تنزيله وتثبيته من داخل التطبيق مباشرة.")));
         content.addView(heading(Lang.s("المدينة ومواقيت الصلاة")));
         Button cityBtn = Ui.button(this, Lang.s("المدينة: ") + Prefs.city(this).label() + Lang.s("  (تعديل يدوي)"), 13);
@@ -3566,9 +3614,48 @@ public class MainActivity extends Activity {
     }
 
     /**
+     * v1.10.8 automatic check entry point. forceLaunch=true at every
+     * app launch (ignores the gap); otherwise (returning home,
+     * resuming, 15-minute periodic tick) at most one fetch per minute
+     * so navigation cannot hammer the network. Respects the
+     * automatic-check toggle in Settings.
+     */
+    private void maybeAutoCheckUpdates(boolean forceLaunch) {
+        if (exiting || isFinishing() || updateChecking) return;
+        if (!Updater.autoOn(this)) return;
+        long now = System.currentTimeMillis();
+        if (!forceLaunch && now - lastAutoUpdateAttemptMs < Updater.AUTO_CHECK_MIN_GAP_MS)
+            return;
+        lastAutoUpdateAttemptMs = now;
+        checkForUpdates(false);
+    }
+
+    /**
+     * Show a discovered update on the MAIN interface only: never over
+     * live fullscreen, and an optional update never interrupts active
+     * playback or the live/player screens — it waits for the home
+     * screen. A mandatory update shows on home/startup even if audio
+     * is playing. Optional prompts appear at most once per session
+     * per version (later/skip snoozing still applies across sessions).
+     */
+    private void maybeShowPendingUpdate() {
+        Updater.Info info = pendingUpdateInfo;
+        if (info == null || exiting || isFinishing()) return;
+        if (updateDialog != null && updateDialog.isShowing()) return;
+        if (liveFullscreen) return;
+        if (!"home".equals(currentScreen)) return;
+        if (!info.mandatory && (Player.isPlaying() || Player.isPreparing())) return;
+        if (!info.mandatory && updatePromptedVersionSession == info.versionCode) return;
+        pendingUpdateInfo = null;
+        updatePromptedVersionSession = info.versionCode;
+        showUpdateDialog(info);
+    }
+
+    /**
      * Check GitHub update.json. Manual checks always report a result;
-     * automatic launch checks stay silent unless a new, non-suppressed
-     * version is available (then the ornamental update dialog appears).
+     * automatic checks stay silent unless a new, non-suppressed
+     * version is available, which is then shown on the home screen
+     * (deferred by maybeShowPendingUpdate when busy elsewhere).
      */
     private void checkForUpdates(final boolean manual) {
         if (updateChecking || exiting || isFinishing()) return;
@@ -3588,9 +3675,16 @@ public class MainActivity extends Activity {
                                         Lang.s("يتوفر تحديث جديد: إصدار ") + info.versionName
                                                 + (info.releaseDate.isEmpty() ? "" : " (" + info.releaseDate + ")"));
                                 refreshUpdateStatusView();
-                                if (manual || !Updater.isSuppressed(MainActivity.this, info))
+                                if (manual) {
+                                    pendingUpdateInfo = null;
+                                    updatePromptedVersionSession = info.versionCode;
                                     showUpdateDialog(info);
+                                } else if (!Updater.isSuppressed(MainActivity.this, info)) {
+                                    pendingUpdateInfo = info;
+                                    maybeShowPendingUpdate();
+                                }
                             } else {
+                                pendingUpdateInfo = null;
                                 Updater.recordCheck(MainActivity.this,
                                         Lang.s("أنت على أحدث إصدار (") + Updater.currentVersionName(MainActivity.this) + ")");
                                 refreshUpdateStatusView();

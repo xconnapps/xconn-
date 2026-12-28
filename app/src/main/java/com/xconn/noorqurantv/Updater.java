@@ -32,7 +32,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * In-app online auto-update (v1.6).
  *
  * The app checks update.json on the public GitHub repo (raw URL, with a
- * cache-busting query) on launch (throttled) and manually from Settings.
+ * cache-busting query) at every launch, on returning to the home
+ * screen, periodically while open, and manually from Settings.
  * When a newer versionCode is published, MainActivity shows an ornamental
  * dialog with the full Arabic changelog; «تحديث الآن» downloads the APK
  * from the GitHub Release asset URL inside the app (progress + cancel,
@@ -44,8 +45,12 @@ public final class Updater {
     private Updater() {}
 
     public static final String UPDATE_JSON_URL = Guard.updateUrl();
-    /** Auto-check at most once per this interval on launch. */
-    public static final long AUTO_CHECK_INTERVAL_MS = 8L * 60 * 60 * 1000; // 8 hours
+    /** Minimum gap between automatic fetches triggered by returning
+     *  home / resuming, so navigation cannot hammer the network.
+     *  A fresh launch always checks regardless of this gap. */
+    public static final long AUTO_CHECK_MIN_GAP_MS = 60L * 1000; // 1 minute
+    /** Periodic automatic check while the app stays open/foreground. */
+    public static final long AUTO_CHECK_PERIODIC_MS = 15L * 60 * 1000; // 15 minutes
     /** «لاحقًا» snoozes the same version for a day (manual check overrides). */
     public static final long SNOOZE_MS = 24L * 60 * 60 * 1000;
 
@@ -104,7 +109,7 @@ public final class Updater {
                 && System.currentTimeMillis() < sp(c).getLong("update_snooze_until", 0);
     }
     public static boolean autoCheckDue(Context c) {
-        return autoOn(c) && System.currentTimeMillis() - lastCheck(c) >= AUTO_CHECK_INTERVAL_MS;
+        return autoOn(c) && System.currentTimeMillis() - lastCheck(c) >= AUTO_CHECK_MIN_GAP_MS;
     }
 
     // ---------- current version ----------
