@@ -161,6 +161,9 @@ public final class Prefs {
     // beside timing tracking; default off, mic permission asked only
     // when the user enables it in Settings.
     public static boolean voiceTrackingOn(Context c) { return sp(c).getBoolean("voice_tracking_on", false); }
+    /** Tajweed colouring of the Qur'an text (Ali, v1.10.27): on
+     *  by default as he asked for it, saved toggle in Settings. */
+    public static boolean tajweedOn(Context c) { return sp(c).getBoolean("tajweed_on", true); }
     /** Reading-screen ayah font size (sp), user-adjustable, saved. */
     public static int readingFontSp(Context c) {
         int v = sp(c).getInt("reading_font_sp", 0);
@@ -196,6 +199,17 @@ public final class Prefs {
     }
     public static void clearLink(Context c) {
         sp(c).edit().remove("link_token").apply();
+    }
+    /** Persistent identity of this phone on the screen link
+     *  (v1.10.27 multi-phone: first connected controls, the rest
+     *  follow; identity survives re-pairing). */
+    public static String linkClientId(Context c) {
+        String id = sp(c).getString("link_client_id", "");
+        if (id.isEmpty()) {
+            id = "phone-" + java.util.UUID.randomUUID().toString();
+            sp(c).edit().putString("link_client_id", id).apply();
+        }
+        return id;
     }
     /** TV side: keep the link server running while the app is open. */
     public static boolean linkServerEnabled(Context c) {

@@ -29,6 +29,8 @@ public class OverlayService extends Service {
         catch (Throwable t) { try { stopSelf(); } catch (Throwable ignored) {} return START_NOT_STICKY; }
     }
     private int onStartCommandInner(Intent intent, int flags, int startId) {
+        // v1.10.27 (Ali): never over the open app.
+        if (MainActivity.appForeground) { stopSelf(); return START_NOT_STICKY; }
         Lang.code(this);
         String title = intent != null ? intent.getStringExtra("title") : null;
         final String body = intent != null ? intent.getStringExtra("body") : null;

@@ -106,9 +106,23 @@ public final class Api {
             }
             return null;
         }
+        /** True when this surah plays through a juz' file (ajza'-only
+         *  reciter): the file contains many surahs, so tracking must
+         *  offset inside the juz' instead of assuming surah start. */
+        public boolean playsViaAjza(int surah) {
+            return assabileAudio.get(surah) == null && !assabileAjza.isEmpty();
+        }
+        public int juzForSurah(int surah) {
+            int[] juzStart = {1,2,2,3,4,4,5,6,7,8,9,11,12,15,17,18,
+                    21,23,25,27,29,33,36,39,41,46,51,58,67,78};
+            int juz = 1;
+            for (int i = 0; i < juzStart.length; i++)
+                if (surah >= juzStart[i]) juz = i + 1;
+            return juz;
+        }
         public String audioUrlSurahQuran(int surah) {
             if (surahQuranBase == null || surahQuranBase.isEmpty()) return null;
-            return surahQuranBase + String.format("%03d.mp3", surah);
+            return surahQuranBase + String.format(java.util.Locale.US, "%03d.mp3", surah);
         }
         public String serialize() {
             StringBuilder sb = new StringBuilder();
@@ -132,6 +146,16 @@ public final class Api {
             sb.append("|").append(assabileMoshaf == null ? "" : assabileMoshaf)
               .append("|").append(assabileNote == null ? "" : assabileNote)
               .append("|").append(sortRank);
+            // v1.10.27: ajza' files survive restore/favorite too;
+            // before, an ajza'-only reciter restored from the last
+            // recitation lost his audio links entirely.
+            sb.append("|");
+            boolean firstJuz = true;
+            for (java.util.Map.Entry<Integer, String> e : assabileAjza.entrySet()) {
+                if (!firstJuz) sb.append(";");
+                firstJuz = false;
+                sb.append(e.getKey()).append("=").append(e.getValue());
+            }
             return sb.toString();
         }
         public static Recitation parse(String s) {
@@ -158,6 +182,14 @@ public final class Api {
             if (p.length > 10) r.assabileNote = p[10];
             if (p.length > 11) try { r.sortRank = Integer.parseInt(p[11].trim()); }
                 catch (Exception ignored) {}
+            if (p.length > 12 && !p[12].isEmpty())
+                for (String pair : p[12].split(";")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0) try {
+                        r.assabileAjza.put(Integer.parseInt(pair.substring(0, eq)),
+                                pair.substring(eq + 1));
+                    } catch (Exception ignored) {}
+                }
             r.complete = r.surahs.size() >= 114;
             r.detailLoaded = !r.surahs.isEmpty();
             r.knownSurahCount = r.surahs.size();
@@ -282,6 +314,17 @@ public final class Api {
             throw e;
         }
     }
+    /** v1.10.27 (Ali: tracking never works for some reciters): a
+     *  poisoned/partial cache entry (error page saved as JSON,
+     *  truncated text) used to be served for 7-30 days, so that
+     *  surah/reciter never tracked again. Parsers now validate
+     *  what they got; on failure the cache entry is dropped and
+     *  the source is fetched once more. */
+    static void invalidateCache(Context ctx, String cacheName) {
+        try { new File(ctx.getCacheDir(), cacheName).delete(); }
+        catch (Throwable ignored) {}
+    }
+
     private static String readFile(File f) throws Exception {
         // v1.10.12: a corrupt/oversized cache file must never OOM
         // the box during long playback (was: allocate f.length()).
@@ -687,7 +730,7 @@ public final class Api {
                     java.util.regex.Matcher sub = java.util.regex.Pattern
                             .compile("<p class=\"sub\">([^<]+)</p>").matcher(html);
                     if (sub.find()) {
-                        String[] parts = sub.group(1).split(",");
+                        String[] parts = sub.group(1).split("[,\u060C]");
                         if (parts.length > 0 && (r.riwayah == null || r.riwayah.isEmpty()))
                             r.riwayah = parts[0].trim();
                         if (parts.length > 1 && (r.style == null || r.style.isEmpty())) {
@@ -773,16 +816,156 @@ public final class Api {
         return 0; // plain murattal mushaf first
     }
 
+
+    // ---------- v1.10.29 bundled Qur'an text ----------
+    /**
+     * Ali, after 1.10.28: only As-Saffat's written text was
+     * fetched and no other surah came. The written text depended
+     * on the network plus per-surah caches, so any failed/blocked
+     * fetch (or a poisoned cache entry) left every uncached surah
+     * without text in reading, the player and tracking, while the
+     * one cached surah kept showing. Radical fix: the complete
+     * Uthmani text with tajweed markup ships inside the APK
+     * (assets/quran/NNN.tsv, one file per surah, generated and
+     * validated by tools/generate_quran_text.py from the same
+     * Quran.com source), so every surah's text is present
+     * offline and can never be another surah's text: the file is
+     * chosen by surah number and validated ayah-by-ayah against
+     * the known ayah count before use. Network fetch remains
+     * only as a fallback if an asset were ever unreadable.
+     */
+    private static List<String[]> bundledSurah(Context ctx, int surah) {
+        // v1.10.30 ROOT CAUSE (Ali, 1.10.29: pages do not appear,
+        // no tracking): String.format without a locale uses the
+        // DEVICE locale, so on an Arabic-locale receiver/phone
+        // "%03d" produced Arabic-Indic digits and the asset name
+        // became the Arabic-digit form, which does not exist.
+        // Bundled text silently failed, the purged caches left
+        // nothing, and the same bug broke every "%03d.mp3" /
+        // "%03d.json" URL (exact-file audio + timings, SurahQuran,
+        // MP3Quran fallback). Every numeric String.format in the
+        // app now pins Locale.US. Verified on the computer:
+        // ar locale formats 112 with code points 661 661 662.
+        if (surah < 1 || surah > 114) return null;
+        try {
+            InputStream in = ctx.getAssets().open(
+                    "quran/" + String.format(java.util.Locale.US, "%03d.tsv", surah));
+            BufferedReader br = new BufferedReader(
+                    new InputStreamReader(in, "UTF-8"));
+            List<String[]> rows = new ArrayList<>();
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.isEmpty()) continue;
+                String[] p = line.split("\t", -1);
+                if (p.length < 3) { br.close(); return null; }
+                int ayah = Integer.parseInt(p[0].trim());
+                if (ayah != rows.size() + 1
+                        || p[1].trim().isEmpty() || p[2].trim().isEmpty()) {
+                    br.close(); return null;
+                }
+                rows.add(new String[]{p[1].trim(), p[2].trim()});
+            }
+            br.close();
+            if (rows.size() != Data.AYAH_COUNTS[surah - 1]) return null;
+            return rows;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /** Delete every pre-1.10.29 written-text cache entry on the
+     *  user's device automatically: a poisoned/partial entry
+     *  there is exactly what left surahs without text (or with
+     *  the wrong text) while one cached surah kept showing.
+     *  Bundled text needs no cache at all. */
+    public static void purgeStaleTextCaches(Context ctx) {
+        try {
+            File[] files = ctx.getCacheDir().listFiles();
+            if (files == null) return;
+            for (File f : files) {
+                String n = f.getName();
+                if (n.startsWith("surah_") || n.startsWith("surah_tajweed_")
+                        || n.startsWith("words_v2_")
+                        || n.startsWith("assabile_text_")) {
+                    try { f.delete(); } catch (Throwable ignored) {}
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
     /** Quran.com public API: Uthmani text of a surah. Returns list of verse texts. */
     public static List<String> surahText(Context ctx, int surah) throws Exception {
-        String body = cachedGet(ctx, "surah_" + surah + ".json",
-                Guard.quranBase() + "/quran/verses/uthmani?chapter_number=" + surah,
-                30L * 24 * 3600 * 1000);
-        JSONObject root = new JSONObject(body);
-        JSONArray verses = root.getJSONArray("verses");
-        List<String> out = new ArrayList<>();
-        for (int i = 0; i < verses.length(); i++) out.add(verses.getJSONObject(i).optString("text_uthmani").trim());
-        return out;
+        List<String[]> bundled = bundledSurah(ctx, surah);
+        if (bundled != null) {
+            List<String> out = new ArrayList<>();
+            for (String[] row : bundled) out.add(row[0]);
+            return out;
+        }
+        Exception failure = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                String body = cachedGet(ctx, "surah_" + surah + ".json",
+                        Guard.quranBase() + "/quran/verses/uthmani?chapter_number=" + surah,
+                        30L * 24 * 3600 * 1000);
+                JSONObject root = new JSONObject(body);
+                JSONArray verses = root.getJSONArray("verses");
+                List<String> out = new ArrayList<>();
+                for (int i = 0; i < verses.length(); i++)
+                    out.add(verses.getJSONObject(i).optString("text_uthmani").trim());
+                // Complete surah or it is not usable for tracking:
+                // a partial text showed the wrong ayah (Ali).
+                if (surah >= 1 && surah <= 114
+                        && out.size() != Data.AYAH_COUNTS[surah - 1])
+                    throw new Exception("surah text incomplete " + out.size());
+                for (String v : out)
+                    if (v.isEmpty()) throw new Exception("surah text empty ayah");
+                return out;
+            } catch (Exception e) {
+                failure = e;
+                invalidateCache(ctx, "surah_" + surah + ".json");
+            }
+        }
+        throw failure;
+    }
+
+    /** Tajweed-marked Uthmani text per ayah from Quran.com
+     *  (uthmani_tajweed), validated complete with one
+     *  cache-invalidating refetch. Markup is rendered by
+     *  {@link Tajweed}; plain fallback is {@link #surahText}. */
+    public static List<String> surahTajweedText(Context ctx, int surah)
+            throws Exception {
+        List<String[]> bundled = bundledSurah(ctx, surah);
+        if (bundled != null) {
+            List<String> out = new ArrayList<>();
+            for (String[] row : bundled) out.add(row[1]);
+            return out;
+        }
+        Exception failure = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                String body = cachedGet(ctx,
+                        "surah_tajweed_" + surah + ".json",
+                        Guard.quranBase()
+                                + "/quran/verses/uthmani_tajweed?chapter_number="
+                                + surah,
+                        30L * 24 * 3600 * 1000);
+                JSONArray verses = new JSONObject(body).getJSONArray("verses");
+                List<String> out = new ArrayList<>();
+                for (int i = 0; i < verses.length(); i++)
+                    out.add(verses.getJSONObject(i)
+                            .optString("text_uthmani_tajweed").trim());
+                if (surah >= 1 && surah <= 114
+                        && out.size() != Data.AYAH_COUNTS[surah - 1])
+                    throw new Exception("tajweed text incomplete " + out.size());
+                for (String v : out)
+                    if (v.isEmpty()) throw new Exception("tajweed text empty ayah");
+                return out;
+            } catch (Exception e) {
+                failure = e;
+                invalidateCache(ctx, "surah_tajweed_" + surah + ".json");
+            }
+        }
+        throw failure;
     }
 
     public static final class VerseHit {
@@ -817,6 +1000,9 @@ public final class Api {
     public static final class Word {
         public int ayah, position;
         public String text;
+        // Quran.com uthmani_tajweed markup for this word (v1.10.27
+        // tajweed colouring), null when the source has none.
+        public String tajweed;
     }
     public static final class Timing {
         public int ayah, word; // word=0 for ayah-level
@@ -824,36 +1010,143 @@ public final class Api {
         public int occurrence;
     }
 
-    /** Quran.com words for a surah (Uthmani), paginated, cached 30 days. */
-    public static List<Word> surahWords(Context ctx, int surah) throws Exception {
+
+    /** Split tajweed markup into word tokens on spaces OUTSIDE
+     *  tags (a tag itself contains a space: <tajweed class=...>). */
+    private static List<String> splitMarkupWords(String markup) {
+        List<String> out = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        boolean inTag = false;
+        for (int i = 0; i < markup.length(); i++) {
+            char ch = markup.charAt(i);
+            if (ch == '<') inTag = true;
+            if (ch == ' ' && !inTag) {
+                if (cur.length() > 0) { out.add(cur.toString()); cur.setLength(0); }
+                continue;
+            }
+            cur.append(ch);
+            if (ch == '>') inTag = false;
+        }
+        if (cur.length() > 0) out.add(cur.toString());
+        return out;
+    }
+
+    private static String stripTags(String markup) {
+        return markup.replaceAll("<[^>]+>", "").replace("\u200c", "").trim();
+    }
+
+    private static boolean isPauseMarkOnly(String plain) {
+        if (plain.isEmpty()) return false;
+        for (int i = 0; i < plain.length(); i++) {
+            char c = plain.charAt(i);
+            if (c == ' ') continue;
+            if ("\u06d6\u06d7\u06d8\u06d9\u06da\u06db\u06dc\u06de\u06e9"
+                    .indexOf(c) < 0) return false;
+        }
+        return true;
+    }
+
+    /** Words of a surah from the bundled text, segmented the
+     *  Quran.com way timing data expects: pause/ornament marks
+     *  that stand alone in the Uthmani text belong to the word
+     *  before them (or the next word at an ayah start), and
+     *  joined forms in the tajweed text (e.g. بعدما) stay one
+     *  word. Verified on the computer over all 6236 ayahs:
+     *  uthmani and tajweed segmentations agree except the two
+     *  joined بعدما ayahs, where this tajweed segmentation is
+     *  the one word timings use. */
+    private static List<Word> bundledSurahWords(Context ctx, int surah) {
+        List<String[]> rows = bundledSurah(ctx, surah);
+        if (rows == null) return null;
         List<Word> out = new ArrayList<>();
-        int page = 1;
-        while (page > 0 && page <= 20) {
-            String body = cachedGet(ctx, "words_" + surah + "_" + page + ".json",
-                    Guard.quranBase() + "/verses/by_chapter/" + surah
-                            + "?words=true&word_fields=text_uthmani&per_page=50&page=" + page,
-                    30L * 24 * 3600 * 1000);
-            JSONObject root = new JSONObject(body);
-            JSONArray verses = root.getJSONArray("verses");
-            for (int i = 0; i < verses.length(); i++) {
-                JSONObject v = verses.getJSONObject(i);
-                int ayah = v.optInt("verse_number", out.size() + 1);
-                JSONArray words = v.optJSONArray("words");
-                if (words == null) continue;
-                for (int j = 0; j < words.length(); j++) {
-                    JSONObject w = words.getJSONObject(j);
-                    if (!"word".equals(w.optString("char_type_name"))) continue;
-                    Word word = new Word();
-                    word.ayah = ayah;
-                    word.position = w.optInt("position", j + 1);
-                    word.text = w.optString("text_uthmani", w.optString("text")).trim();
-                    if (!word.text.isEmpty() && out.size() < 20000) out.add(word);
+        for (int a = 0; a < rows.size(); a++) {
+            String markup = rows.get(a)[1]
+                    .replaceAll("\\s*<span class=end>.*?</span>", "");
+            List<String> tokens = new ArrayList<>();
+            for (String tok : splitMarkupWords(markup)) {
+                String plain = stripTags(tok);
+                if (plain.isEmpty()) continue;
+                if (isPauseMarkOnly(plain) && !tokens.isEmpty()) {
+                    tokens.set(tokens.size() - 1,
+                            tokens.get(tokens.size() - 1) + " " + tok);
+                } else if (!tokens.isEmpty()
+                        && isPauseMarkOnly(stripTags(tokens.get(tokens.size() - 1)))) {
+                    tokens.set(tokens.size() - 1,
+                            tokens.get(tokens.size() - 1) + " " + tok);
+                } else {
+                    tokens.add(tok);
                 }
             }
-            JSONObject pg = root.optJSONObject("pagination");
-            page = (pg != null && !pg.isNull("next_page")) ? pg.optInt("next_page", 0) : 0;
+            if (tokens.isEmpty()) return null;
+            for (int j = 0; j < tokens.size(); j++) {
+                Word w = new Word();
+                w.ayah = a + 1;
+                w.position = j + 1;
+                w.text = stripTags(tokens.get(j));
+                w.tajweed = tokens.get(j);
+                if (w.text.isEmpty()) return null;
+                out.add(w);
+            }
         }
-        return out;
+        return out.isEmpty() ? null : out;
+    }
+
+    /** Quran.com words for a surah (Uthmani), paginated, cached 30 days.
+     *  v1.10.27: validated complete (every ayah present) with one
+     *  cache-invalidating refetch, so a partial/poisoned page cache
+     *  can no longer kill tracking for that surah for a month. */
+    public static List<Word> surahWords(Context ctx, int surah) throws Exception {
+        List<Word> bundled = bundledSurahWords(ctx, surah);
+        if (bundled != null) return bundled;
+        Exception failure = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                List<Word> out = new ArrayList<>();
+                int page = 1;
+                while (page > 0 && page <= 20) {
+                    String body = cachedGet(ctx, "words_v2_" + surah + "_" + page + ".json",
+                            Guard.quranBase() + "/verses/by_chapter/" + surah
+                                    + "?words=true&word_fields=text_uthmani,text_uthmani_tajweed&per_page=50&page=" + page,
+                            30L * 24 * 3600 * 1000);
+                    JSONObject root = new JSONObject(body);
+                    JSONArray verses = root.getJSONArray("verses");
+                    for (int i = 0; i < verses.length(); i++) {
+                        JSONObject v = verses.getJSONObject(i);
+                        int ayah = v.optInt("verse_number", 0);
+                        JSONArray words = v.optJSONArray("words");
+                        if (words == null || ayah < 1) continue;
+                        for (int j = 0; j < words.length(); j++) {
+                            JSONObject w = words.getJSONObject(j);
+                            if (!"word".equals(w.optString("char_type_name"))) continue;
+                            Word word = new Word();
+                            word.ayah = ayah;
+                            word.position = w.optInt("position", j + 1);
+                            word.text = w.optString("text_uthmani",
+                                    w.optString("text")).trim();
+                            word.tajweed = w.optString(
+                                    "text_uthmani_tajweed", null);
+                            if (!word.text.isEmpty() && out.size() < 20000)
+                                out.add(word);
+                        }
+                    }
+                    JSONObject pg = root.optJSONObject("pagination");
+                    page = (pg != null && !pg.isNull("next_page"))
+                            ? pg.optInt("next_page", 0) : 0;
+                }
+                java.util.Set<Integer> ayahs = new java.util.HashSet<>();
+                for (Word w : out) ayahs.add(w.ayah);
+                if (surah >= 1 && surah <= 114
+                        && ayahs.size() != Data.AYAH_COUNTS[surah - 1])
+                    throw new Exception("surah words incomplete " + ayahs.size());
+                if (out.isEmpty()) throw new Exception("surah words empty");
+                return out;
+            } catch (Exception e) {
+                failure = e;
+                for (int pg = 1; pg <= 20; pg++)
+                    invalidateCache(ctx, "words_v2_" + surah + "_" + pg + ".json");
+            }
+        }
+        throw failure;
     }
 
     private static String sanitize(String s) { return s.replaceAll("[^A-Za-z0-9_-]", "_"); }
@@ -888,6 +1181,7 @@ public final class Api {
         public String audioBase;   // catalogue audio base URL
         public String riwayah;     // catalogue riwayah name(s)
         public String style;       // murattal/mujawwad/...
+        public boolean hasTimings; // catalogue has_ayah_timings
         public int score;
     }
 
@@ -957,10 +1251,20 @@ public final class Api {
         String want = reciterNameKey(reciterName);
         List<TimingCandidate> out = new ArrayList<>();
         if (want.isEmpty()) return out;
-        String body = cachedGet(ctx, "timing_catalog.json",
-                Guard.mp3Base() + "/recitations?all=true",
-                7L * 24 * 3600 * 1000);
-        JSONArray data = new JSONObject(body).getJSONArray("data");
+        JSONArray data = null;
+        for (int attempt = 0; attempt < 2 && data == null; attempt++) {
+            try {
+                String body = cachedGet(ctx, "timing_catalog.json",
+                        Guard.mp3Base() + "/recitations?all=true",
+                        7L * 24 * 3600 * 1000);
+                data = new JSONObject(body).getJSONArray("data");
+                if (data.length() < 50) throw new Exception("catalog small");
+            } catch (Exception e) {
+                data = null;
+                invalidateCache(ctx, "timing_catalog.json");
+                if (attempt == 1) throw e;
+            }
+        }
         String wantRiwayah = riwayahHint(riwayah, reciterName);
         String wantStyle = styleHint(style, reciterName);
         // First pass: exact name. Subset matching only if no exact
@@ -981,6 +1285,23 @@ public final class Api {
             }
         }
         boolean useSubset = !hasExact && subsetReciters.size() == 1;
+        // v1.10.27: an unknown chosen style means the primary
+        // (murattal) reading. Before, mujawwad/muallim candidates
+        // of the same reciter stayed eligible and a wide-scaled
+        // validation could accept a different recording's timings.
+        boolean hasMurattal = false;
+        if (wantStyle.isEmpty()) {
+            for (int i = 0; i < data.length() && !hasMurattal; i++) {
+                JSONObject o = data.getJSONObject(i);
+                JSONObject rec = o.optJSONObject("reciter");
+                if (rec == null) continue;
+                String candName = rec.optString("name");
+                boolean exact = want.equals(reciterNameKey(candName));
+                if (!exact && !useSubset) continue;
+                if ("murattal".equals(o.optString("style")))
+                    hasMurattal = true;
+            }
+        }
         for (int i = 0; i < data.length(); i++) {
             JSONObject o = data.getJSONObject(i);
             JSONObject rec = o.optJSONObject("reciter");
@@ -1020,6 +1341,7 @@ public final class Api {
                 if (wantStyle.equals(candStyle)) score += 30;
                 else continue; // wrong style recording
             } else if ("murattal".equals(candStyle)) score += 10;
+            else if (hasMurattal) continue; // primary is murattal
             else score -= 20;
             if (o.optBoolean("has_ayah_timings")) score += 5;
             TimingCandidate c = new TimingCandidate();
@@ -1028,6 +1350,7 @@ public final class Api {
             c.audioBase = audio != null ? audio.optString("base") : "";
             c.riwayah = rw.toString().trim();
             c.style = candStyle;
+            c.hasTimings = o.optBoolean("has_ayah_timings");
             c.score = score;
             if (!c.code.isEmpty()) out.add(c);
         }
@@ -1046,10 +1369,27 @@ public final class Api {
         return c.isEmpty() ? null : c.get(0).code;
     }
 
+    /** Direct CDN file for a catalogue code (the server hosts
+     *  301-redirect here; receiver players refused redirects,
+     *  and the app download follows them anyway). Checked live
+     *  2026-12-28: 25/25 random catalogue codes returned 206. */
+    public static String mp3CdnUrl(String code, int surah) {
+        if (code == null || code.isEmpty()) return "";
+        return "https://cdn.mp3quran.net/audio/" + code + "/"
+                + String.format(java.util.Locale.US, "%03d.mp3", surah);
+    }
+
     /**
-     * MP3Quran audio URLs for this reciter+surah (fallback source,
-     * v1.10.23), best riwayah/style match first. The player
-     * downloads through the app connection, following redirects.
+     * MP3Quran audio URLs for this reciter+surah, best
+     * riwayah/style match first. v1.10.33 (Ali approved:
+     * restore MP3Quran and make its tracking primary): only
+     * candidates that actually HAVE timings at MP3Quran are
+     * returned, because the player now plays this file FIRST
+     * (after the exact-file recording) so MP3Quran's own
+     * ayah/word timings track the very file heard. A candidate
+     * without timings gains nothing and must not displace the
+     * Assabile/SurahQuran audio that works. Direct CDN link
+     * first, then the catalogue server link as fallback.
      */
     public static List<String> mp3AudioUrls(Context ctx, String reciterName,
             String riwayah, String style, int surah) {
@@ -1057,8 +1397,11 @@ public final class Api {
         try {
             for (TimingCandidate c : timingCandidates(ctx, reciterName,
                     riwayah, style, surah)) {
+                if (!c.hasTimings) continue;
+                String cdn = mp3CdnUrl(c.code, surah);
+                if (!cdn.isEmpty() && !urls.contains(cdn)) urls.add(cdn);
                 if (c.audioBase != null && c.audioBase.startsWith("http")) {
-                    String u = c.audioBase + String.format("%03d.mp3", surah);
+                    String u = c.audioBase + String.format(java.util.Locale.US, "%03d.mp3", surah);
                     if (!urls.contains(u)) urls.add(u);
                 }
             }
@@ -1078,7 +1421,44 @@ public final class Api {
         return recitationCode;
     }
 
+    // v1.10.27: one cache-invalidating refetch when a timing
+    // payload fails to parse (poisoned cache), instead of that
+    // reciter never tracking again until the cache expires.
     public static List<Timing> wordTimingsForCode(Context ctx,
+            String code, int surah) throws Exception {
+        try { return wordTimingsForCodeOnce(ctx, code, surah); }
+        catch (Exception e) {
+            invalidateCache(ctx, "wt_" + sanitize(code) + "_" + surah + ".json");
+            return wordTimingsForCodeOnce(ctx, code, surah);
+        }
+    }
+    public static List<Timing> ayahTimingsForCode(Context ctx,
+            String code, int surah) throws Exception {
+        try { return ayahTimingsForCodeOnce(ctx, code, surah); }
+        catch (Exception e) {
+            invalidateCache(ctx, "at_" + sanitize(code) + "_" + surah + ".json");
+            return ayahTimingsForCodeOnce(ctx, code, surah);
+        }
+    }
+    public static List<AssabileTimingSet> assabileTimingSets(Context ctx)
+            throws Exception {
+        try { return assabileTimingSetsOnce(ctx); }
+        catch (Exception e) {
+            invalidateCache(ctx, "assabile_reader_sets.html");
+            return assabileTimingSetsOnce(ctx);
+        }
+    }
+    public static AssabileTimings assabileTimings(Context ctx,
+            String set, int surah) throws Exception {
+        try { return assabileTimingsOnce(ctx, set, surah); }
+        catch (Exception e) {
+            invalidateCache(ctx,
+                    "assabile_timings_" + set + "_" + surah + ".json");
+            return assabileTimingsOnce(ctx, set, surah);
+        }
+    }
+
+    private static List<Timing> wordTimingsForCodeOnce(Context ctx,
             String code, int surah) throws Exception {
         String body = cachedGet(ctx, "wt_" + sanitize(code) + "_" + surah + ".json",
                 Guard.mp3Base() + "/recitations/" + code + "/surahs/" + surah + "/word-timings",
@@ -1102,7 +1482,7 @@ public final class Api {
                 resolveTimingCode(ctx, recitationCode, reciterName, surah), surah);
     }
 
-    public static List<Timing> ayahTimingsForCode(Context ctx,
+    private static List<Timing> ayahTimingsForCodeOnce(Context ctx,
             String code, int surah) throws Exception {
         String body = cachedGet(ctx, "at_" + sanitize(code) + "_" + surah + ".json",
                 Guard.mp3Base() + "/recitations/" + code + "/surahs/" + surah + "/ayah-timings",
@@ -1153,7 +1533,7 @@ public final class Api {
         public boolean fullSurah; // "(السورة كاملة)": exact file
     }
 
-    public static List<AssabileTimingSet> assabileTimingSets(Context ctx)
+    private static List<AssabileTimingSet> assabileTimingSetsOnce(Context ctx)
             throws Exception {
         String body = cachedGet(ctx, "assabile_reader_sets.html",
                 "https://ar.assabile.com/read-quran/al-fatiha",
@@ -1214,8 +1594,11 @@ public final class Api {
             for (AssabileTimingSet t : pool) {
                 String candStyle = styleHint("", t.name);
                 if (candStyle.isEmpty()) candStyle = "murattal";
-                if (!wantStyle.isEmpty() && !wantStyle.equals(candStyle))
-                    continue;
+                // Unknown chosen style = primary murattal reading;
+                // a mujawwad/muallim set must not track it (v1.10.27).
+                String effectiveWant = wantStyle.isEmpty()
+                        ? "murattal" : wantStyle;
+                if (!effectiveWant.equals(candStyle)) continue;
                 out.add(t);
             }
             // Exact-file (full surah) sets first within the pool:
@@ -1238,7 +1621,7 @@ public final class Api {
         public String audioUrl;          // file the timings belong to
     }
 
-    public static AssabileTimings assabileTimings(Context ctx,
+    private static AssabileTimings assabileTimingsOnce(Context ctx,
             String set, int surah) throws Exception {
         String body = cachedGet(ctx, "assabile_timings_" + set + "_" + surah + ".json",
                 "https://ar.assabile.com/read-quran/timings/" + set + "/" + surah,
@@ -1313,14 +1696,23 @@ public final class Api {
         try {
             if (r == null || r.assabileSlug == null
                     || r.assabileSlug.isEmpty()) return null;
+            // v1.10.27: cache per reading (a Warsh page must never
+            // serve another reading) and only a COMPLETE surah is
+            // accepted/cached; a partial text showed wrong ayahs
+            // and a poisoned cache blocked tracking for 30 days.
+            String readingKey = (r.assabileMoshaf != null
+                    && !r.assabileMoshaf.isEmpty())
+                    ? r.assabileMoshaf : "/" + r.assabileSlug;
             File cache = new File(ctx.getCacheDir(),
-                    "assabile_text_" + surah + ".txt");
+                    "assabile_text_v2_" + sanitize(readingKey)
+                            + "_" + surah + ".txt");
             if (cache.exists() && System.currentTimeMillis()
                     - cache.lastModified() < 30L * 24 * 3600 * 1000
                     && cache.length() > 100) {
                 java.util.Map<Integer, String> cached =
-                        parseAssabileText(readFile(cache));
-                if (!cached.isEmpty()) return cached;
+                        cleanAssabileText(parseAssabileText(readFile(cache)), surah);
+                if (isCompleteSurahText(cached, surah)) return cached;
+                try { cache.delete(); } catch (Throwable ignored) {}
             }
             // v1.10.26: a mushaf reading's own subpage carries its
             // track entries (the main page may not list that
@@ -1347,8 +1739,9 @@ public final class Api {
             }
             if (trackUrl == null) return null;
             String html = httpGetHtml("https://ar.assabile.com" + trackUrl);
-            java.util.Map<Integer, String> out = parseAssabileText(html);
-            if (out.isEmpty()) return null;
+            java.util.Map<Integer, String> out =
+                    cleanAssabileText(parseAssabileText(html), surah);
+            if (!isCompleteSurahText(out, surah)) return null;
             try {
                 StringBuilder sb = new StringBuilder();
                 for (java.util.Map.Entry<Integer, String> e
@@ -1362,6 +1755,46 @@ public final class Api {
         } catch (Throwable e) {
             return null;
         }
+    }
+
+    private static boolean isCompleteSurahText(
+            java.util.Map<Integer, String> m, int surah) {
+        if (m == null || surah < 1 || surah > 114) return false;
+        if (m.size() != Data.AYAH_COUNTS[surah - 1]) return false;
+        for (int a = 1; a <= Data.AYAH_COUNTS[surah - 1]; a++) {
+            String t = m.get(a);
+            if (t == null || t.trim().isEmpty()) return false;
+        }
+        return true;
+    }
+
+    /** Strip ayah-end markers / standalone numbers and a basmala
+     *  prefixed to ayah 1 (it is not part of ayah 1 outside
+     *  Al-Fatiha; showing it there shifted every word position). */
+    private static java.util.Map<Integer, String> cleanAssabileText(
+            java.util.Map<Integer, String> in, int surah) {
+        java.util.Map<Integer, String> out = new java.util.TreeMap<>();
+        if (in == null) return out;
+        for (java.util.Map.Entry<Integer, String> e : in.entrySet()) {
+            StringBuilder sb = new StringBuilder();
+            for (String tok : e.getValue().trim().split("\\s+")) {
+                String t = tok.replaceAll("[\\uFD3E\\uFD3F]", "").trim();
+                if (t.isEmpty()) continue;
+                if (t.matches("[0-9\\u0660-\\u0669\\u06F0-\\u06F9]+")) continue;
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(t);
+            }
+            String text = sb.toString();
+            if (surah != 1 && e.getKey() == 1) {
+                String[] parts = text.split("\\s+");
+                if (parts.length > 4
+                        && normalize(parts[0]).startsWith("بسم")
+                        && normalize(parts[1]).contains("الله"))
+                    text = text.substring(text.indexOf(parts[4]));
+            }
+            if (!text.isEmpty()) out.put(e.getKey(), text);
+        }
+        return out;
     }
 
     private static java.util.Map<Integer, String> parseAssabileText(String body) {
@@ -1398,6 +1831,154 @@ public final class Api {
             if (timings.get(mid).startMs <= posMs) { ans = mid; lo = mid + 1; } else hi = mid - 1;
         }
         return ans;
+    }
+
+
+    // ---------- v1.10.28 exact-file word timings ----------
+    /**
+     * Ali, after 1.10.27: tracking is still bad, radical fix.
+     * Diagnosis: the played Assabile file is usually a DIFFERENT
+     * session/copy than the file the Assabile-reader/MP3Quran
+     * timings were made for, and linearly scaling those timings
+     * by up to 35% (or estimating by letter count) cannot put
+     * the ayah on what is heard — mp3quran's own ayah timings
+     * are off by an ayah or more in some surahs (documented by
+     * the quran-word-align project). Radical change: the audio
+     * follows the timings, not the other way round. For the
+     * 139 recitations in the quran-word-align dataset v3.8
+     * (CC BY 4.0, forced-aligned word timings for the exact
+     * mp3quran.net files, audio_folder in the bundled catalog),
+     * the player plays that exact file first and tracking uses
+     * its word timings unscaled. Everyone else keeps his
+     * sources, with ayah boundaries snapped to real pauses in
+     * the downloaded file (AudioAlign) and an honest note.
+     */
+    public static final class ExactRecording {
+        public String slug, nameAr, riwayah, style, audioFolder;
+        public String audioUrl(int surah) {
+            return audioFolder + String.format(java.util.Locale.US, "%03d.mp3", surah);
+        }
+    }
+    private static List<ExactRecording> exactCatalog;
+    private static synchronized List<ExactRecording> exactCatalog(Context ctx) {
+        if (exactCatalog != null) return exactCatalog;
+        List<ExactRecording> out = new ArrayList<>();
+        try {
+            InputStream in = ctx.getAssets().open("exact_timings_reciters.tsv");
+            BufferedReader br = new BufferedReader(new InputStreamReader(in, "UTF-8"));
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.startsWith("#") || line.trim().isEmpty()) continue;
+                String[] p = line.split("\t", -1);
+                if (p.length < 5) continue;
+                ExactRecording e = new ExactRecording();
+                e.slug = p[0]; e.nameAr = p[1]; e.riwayah = p[2];
+                e.style = p[3]; e.audioFolder = p[4];
+                out.add(e);
+            }
+            br.close();
+        } catch (Throwable ignored) {}
+        exactCatalog = out;
+        return out;
+    }
+    private static String exactRiwayahKey(String riwayah, String name) {
+        String h = riwayahHint(riwayah, name);
+        return h.isEmpty() ? "حفص" : h;
+    }
+    /** Exact-timed recording for this chosen reading, or null.
+     *  Name exact (or unique subset), riwayah and style must
+     *  match the chosen reading; unknown style = murattal. */
+    public static ExactRecording exactRecording(Context ctx, Recitation r) {
+        try {
+            if (ctx == null || r == null) return null;
+            // A named sub-reading (second khatma, California,
+            // translation...) is a different recording even when
+            // riwayah/style match; never swap its audio.
+            if (r.assabileMoshaf != null && !r.assabileMoshaf.isEmpty()
+                    && r.assabileNote != null && !r.assabileNote.trim().isEmpty())
+                return null;
+            String wantStyle = styleHint(r.style, r.reciterName);
+            if (wantStyle.isEmpty()) wantStyle = "murattal";
+            if (!"murattal".equals(wantStyle) && !"mujawwad".equals(wantStyle))
+                return null;
+            String wantRiwayah = exactRiwayahKey(r.riwayah, r.reciterName);
+            String want = reciterNameKey(r.reciterName);
+            List<ExactRecording> exact = new ArrayList<>();
+            List<ExactRecording> subset = new ArrayList<>();
+            java.util.Set<String> subsetKeys = new java.util.HashSet<>();
+            for (ExactRecording e : exactCatalog(ctx)) {
+                String key = reciterNameKey(e.nameAr);
+                if (want.equals(key)) exact.add(e);
+                else {
+                    java.util.Set<String> wantT = reciterNameTokens(r.reciterName);
+                    java.util.Set<String> candT = reciterNameTokens(e.nameAr);
+                    boolean sub = candT.size() >= 2 && wantT.containsAll(candT)
+                            || wantT.size() >= 2 && candT.containsAll(wantT);
+                    if (sub) { subset.add(e); subsetKeys.add(key); }
+                }
+            }
+            List<ExactRecording> pool = !exact.isEmpty() ? exact
+                    : (subsetKeys.size() == 1 ? subset
+                            : new ArrayList<ExactRecording>());
+            for (ExactRecording e : pool) {
+                String candRiwayah = "warsh".equals(e.riwayah) ? "ورش"
+                        : "qalun".equals(e.riwayah) ? "قالون"
+                        : "duri".equals(e.riwayah) ? "دوري-ابوعمرو"
+                        : "susi".equals(e.riwayah) ? "سوسي"
+                        : "shubah".equals(e.riwayah) ? "شعبه"
+                        : "bazzi".equals(e.riwayah) ? "بزي" : "حفص";
+                if (wantRiwayah.equals(candRiwayah)
+                        && wantStyle.equals(e.style)) return e;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+    /** Word timings for the exact file: {ayah:[[word,start,end,conf]]}. */
+    public static List<Timing> exactWordTimings(Context ctx, String slug,
+            int surah) throws Exception {
+        String cache = "exact_wt_" + sanitize(slug) + "_" + surah + ".json";
+        Exception failure = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                String body = cachedGet(ctx, cache,
+                        "https://huggingface.co/datasets/voltarostudio/"
+                        + "quran-word-timings-mp3quran/resolve/main/timings/"
+                        + slug + "/" + String.format(java.util.Locale.US, "%03d.json", surah),
+                        30L * 24 * 3600 * 1000);
+                JSONObject root = new JSONObject(body);
+                List<Timing> out = new ArrayList<>();
+                java.util.Iterator<String> keys = root.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    int ayah;
+                    try { ayah = Integer.parseInt(k); } catch (Exception e) { continue; }
+                    JSONArray ws = root.optJSONArray(k);
+                    if (ws == null) continue;
+                    for (int i = 0; i < ws.length(); i++) {
+                        JSONArray w = ws.optJSONArray(i);
+                        if (w == null || w.length() < 3) continue;
+                        Timing t = new Timing();
+                        t.ayah = ayah; t.word = w.optInt(0);
+                        t.startMs = w.optLong(1); t.endMs = w.optLong(2);
+                        t.occurrence = 1;
+                        if (ayah > 0 && t.word > 0 && out.size() < 30000)
+                            out.add(t);
+                    }
+                }
+                java.util.Collections.sort(out,
+                        new java.util.Comparator<Timing>() {
+                    @Override public int compare(Timing a, Timing b) {
+                        return Long.compare(a.startMs, b.startMs);
+                    }
+                });
+                if (out.isEmpty()) throw new Exception("exact timings empty");
+                return out;
+            } catch (Exception e) {
+                failure = e;
+                invalidateCache(ctx, cache);
+            }
+        }
+        throw failure;
     }
 
     // ---------- adhkar / duas ----------

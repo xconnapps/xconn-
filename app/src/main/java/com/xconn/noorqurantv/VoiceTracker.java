@@ -122,7 +122,7 @@ public final class VoiceTracker {
                                     || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
                                 // Silence / no match between ayahs: keep
                                 // listening quietly, this is expected.
-                                restartLater(350);
+                                restartLater(1200);
                             } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                                 reportUnavailable();
                             } else {
@@ -140,7 +140,7 @@ public final class VoiceTracker {
                             listening = false;
                             hardFailures = 0;
                             deliver(results);
-                            restartLater(250);
+                            restartLater(900);
                         } catch (Throwable ignored) {}
                     }
                     @Override public void onPartialResults(Bundle partial) {
@@ -157,7 +157,11 @@ public final class VoiceTracker {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-SA");
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000);
+            // v1.10.29: longer minimum utterance = fewer
+            // recognizer restarts; each restart can duck or
+            // briefly pause playback on some devices (Ali:
+            // audio stops every second while tracking).
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 6000);
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200);
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800);
             listening = true;

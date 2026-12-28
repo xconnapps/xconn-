@@ -135,12 +135,54 @@ public class MainActivity extends Activity {
     private boolean trackExact = false;
     private int lastTrackIndex = -2;
     private int shownAyah = -1, shownWord = -1, shownWordOffset = -1;
+    // v1.10.29 (Ali: audio stops every second while tracking):
+    // the ayah's coloured text is built ONCE per ayah and only
+    // the gold highlight spans move word to word. Rebuilding the
+    // whole spannable + tajweed parse + setTextSize + setText
+    // (full re-layout) + smooth-scroll on every word (~every
+    // second) saturated weak receivers and cut the audio.
+    // v1.10.31 (Ali: verses fetch fine now, but it does not
+    // highlight/track the ayah being read): ROOT CAUSE in the
+    // v1.10.29 light-render change. TextView.setText(ssb,
+    // SPANNABLE) does NOT display ssb itself — Android copies it
+    // (Spannable.Factory.newSpannable = new
+    // SpannableStringBuilder(source)). The gold highlight spans
+    // were then moved on the original builder, which is not on
+    // screen, so no word ever lit gold; and the identity check
+    // trackText.getText() == renderedSsb was always false, so
+    // the whole ayah was rebuilt/re-laid-out on every word
+    // anyway (the audio cutting). Fix: keep a pristine base
+    // builder, capture the ACTUAL displayed copy from getText()
+    // for the panel and for fullscreen separately, and move
+    // separate highlight spans on those displayed copies only.
+    private SpannableStringBuilder renderedBaseSsb;
+    private SpannableStringBuilder renderedSsb;
+    private SpannableStringBuilder renderedFsSsb;
+    private TextView renderedForView;
+    private int renderedSurah = -1, renderedAyah = -1;
+    private boolean renderedTajweed;
+    private final java.util.Map<Integer, int[]> renderedWordSpans =
+            new java.util.HashMap<>();
+    private Object[] highlightSpans;
+    private Object[] highlightSpansFs;
     private boolean trackPolling = false;
     // v1.10.20 test (Ali found it: normal player does not work,
     // mini-player works immediately): tracking load is scheduled
     // only once audio is actually playing, like the mini-player
     // which never triggers a tracking load at all.
     private String trackingScheduledKey = "";
+    // v1.10.27 (Ali: tracking never works for some reciters and
+    // ayah display is wrong for others): a failed tracking load
+    // used to mark the key loaded forever, so it never retried;
+    // loads also queued on the single shared io thread behind
+    // catalogue/detail fetches and could take minutes. Tracking
+    // now has its own executor and retries while playing.
+    private final ExecutorService trackIo =
+            Executors.newFixedThreadPool(2);
+    private volatile long trackLoadAttemptMs = 0;
+    private volatile boolean trackLoadInFlight = false;
+    private volatile boolean trackLoadFailed = false;
+    private String trackRiwayah = "", trackStyle = "";
     private String playbackUiModeKey = "";
     // adhkar state
     private String adhkarCategory = "morning";
@@ -162,6 +204,9 @@ public class MainActivity extends Activity {
     private int updatePromptedVersionSession = 0;
     private long lastAutoUpdateAttemptMs = 0;
     private boolean activityResumed = false;
+    /** v1.10.27 (Ali): true while the app itself is open in the
+     *  foreground; reminder popups must not appear over it then. */
+    public static volatile boolean appForeground = false;
     private boolean firstResumeDone = false;
     private boolean updateDownloading = false;
     private final AtomicBoolean updateDownloadCancelled = new AtomicBoolean(false);
@@ -232,7 +277,12 @@ public class MainActivity extends Activity {
     private String pendingRemoteSearch = null;
     // local phone↔TV link (v1.10.4): phone-side link screen state
     private TextView linkStatusView, linkNowView, linkAyahView, linkSyncView;
-    private Button linkPlayBtn;
+    private TextView linkRoleView;
+    private Button linkPlayBtn, linkBackBtn, linkFwdBtn, linkChooseBtn, linkSyncBtn;
+    // v1.10.27 multi-phone: first connected phone controls, later
+    // phones follow recitation/tracking only; control passes to
+    // the next phone when the controller disconnects.
+    private String linkRole = "";
     // v1.10.22 test: choose reciter + surah on the phone, play on TV.
     private Api.Recitation linkRecitation;
     private int remotePlaySeq = 0, remotePlayDoneSeq = 0;
@@ -293,6 +343,13 @@ public class MainActivity extends Activity {
             @Override public void run() {
                 try { Scheduler.scheduleAll(MainActivity.this); }
                 catch (Throwable ignored) {}
+                // v1.10.29 (Ali: only As-Saffat's text came, no
+                // other surah): written text is bundled in the
+                // APK now; delete every old per-surah text cache
+                // entry on the device automatically so a
+                // poisoned/partial entry can never serve again.
+                try { Api.purgeStaleTextCaches(MainActivity.this); }
+                catch (Throwable ignored) {}
             }
         });
         if (phoneMode && Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
@@ -350,6 +407,7 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         activityResumed = true;
+        appForeground = true;
         try { if (ornamentView != null) ornamentView.setLifecyclePaused(false); }
         catch (Throwable ignored) {}
         try { if (liveWeb != null) liveWeb.onResume(); } catch (Throwable ignored) {}
@@ -379,6 +437,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         activityResumed = false;
+        appForeground = false;
         stopVoiceTracking();
         // v1.10.11: hidden app must not keep animating/redrawing or
         // ticking every second — that steady drain on a low-RAM
@@ -749,7 +808,10 @@ public class MainActivity extends Activity {
                     } catch (Throwable ignored) {}
                     if (activityResumed) {
                         try {
-                            if ("player".equals(currentScreen)) refreshPlayerScreen();
+                            // Player screen has its own poll;
+                            // refreshing here too doubled the
+                            // per-second main-thread work.
+                            if ("player".equals(currentScreen)) { /* poll handles it */ }
                             else if (playerBar != null
                                     && playerBar.getVisibility() == View.VISIBLE
                                     && miniAyahText != null && Player.isPlaying()) {
@@ -963,6 +1025,26 @@ public class MainActivity extends Activity {
             playerFsControls.addView(next, Ui.weightLp(1, Ui.dp(this, 3)));
             playerFsControls.addView(dim, Ui.weightLp(1, Ui.dp(this, 3)));
             playerFsControls.addView(exit, Ui.weightLp(1.4f, Ui.dp(this, 3)));
+            // v1.10.27: fullscreen focus trapped in its controls;
+            // UP/DOWN stay, left/right walk the row — never the
+            // hidden buttons behind the overlay.
+            {
+                Button[] fsBtns = {prev, playerFsPlayBtn, next, dim, exit};
+                for (Button b : fsBtns)
+                    if (b.getId() == View.NO_ID)
+                        b.setId(View.generateViewId());
+                for (int i = 0; i < fsBtns.length; i++) {
+                    fsBtns[i].setNextFocusUpId(fsBtns[i].getId());
+                    fsBtns[i].setNextFocusDownId(fsBtns[i].getId());
+                    int li = Lang.rtl(this)
+                            ? Math.min(fsBtns.length - 1, i + 1)
+                            : Math.max(0, i - 1);
+                    int ri = Lang.rtl(this) ? Math.max(0, i - 1)
+                            : Math.min(fsBtns.length - 1, i + 1);
+                    fsBtns[i].setNextFocusLeftId(fsBtns[li].getId());
+                    fsBtns[i].setNextFocusRightId(fsBtns[ri].getId());
+                }
+            }
             FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -987,6 +1069,7 @@ public class MainActivity extends Activity {
                 shellFrame.removeView(playerFsOverlay);
         } catch (Throwable ignored) {}
         playerFsOverlay = null; playerFsText = null;
+        renderedFsSsb = null; highlightSpansFs = null;
         playerFsLabel = null; playerFsTrans = null;
         playerFsControls = null; playerFsPlayBtn = null;
         try { if (playButton != null && !phoneMode) playButton.requestFocus(); }
@@ -1074,7 +1157,7 @@ public class MainActivity extends Activity {
         if (liveFullscreen) exitLiveFullscreen();
         content.removeAllViews();
         scroll.scrollTo(0, 0);
-        seekBar = null; playButton = null; trackText = null; trackStatus = null; audioStatus = null; lightProgress = null; translationText = null; lastTrackIndex = -2; stopLive();
+        seekBar = null; playButton = null; trackText = null; trackStatus = null; audioStatus = null; lightProgress = null; translationText = null; lastTrackIndex = -2; renderedBaseSsb = null; renderedSsb = null; renderedFsSsb = null; renderedForView = null; renderedAyah = -1; highlightSpans = null; highlightSpansFs = null; shownAyah = -1; shownWord = -1; stopLive();
         if ("setup".equals(screen)) screenSetup();
         else if ("home".equals(screen)) screenHome();
         else if ("surahs".equals(screen)) screenSurahs();
@@ -1262,6 +1345,44 @@ public class MainActivity extends Activity {
             // rectangle (so OK cannot exit sight-unseen); volume /
             // media keys still work. Back exits via onBackPressed.
             if (wasHidden && !passThrough) return true;
+        }
+        // v1.10.27 (Ali): pressing UP while tracking cut the audio
+        // and broke the tracking position. Cause: focus escaped
+        // the player — UP from the controls landed on the seek
+        // line, UP again on the top menu tabs (and in fullscreen
+        // UP could land on the hidden player/menu buttons behind
+        // the overlay), so the next OK/keys acted on the menu or
+        // hidden prev/next/play and the screen rebuilt. Remote
+        // navigation in the player/fullscreen is now trapped
+        // inside it: UP/DOWN only move between the seek line and
+        // the control row, never to the menu, never scroll, and
+        // never touch playback or the tracking position. Back
+        // still leaves the player as before.
+        if (!phoneMode && "player".equals(currentScreen)
+                && event.getAction() == KeyEvent.ACTION_DOWN
+                && (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
+                    || event.getKeyCode() == KeyEvent.KEYCODE_DPAD_DOWN)) {
+            boolean up = event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP;
+            try {
+                if (playerFsOverlay != null) {
+                    showPlayerFsControls();
+                    View f = getCurrentFocus();
+                    if (f == null || !isDescendantOf(f, playerFsControls)) {
+                        if (playerFsPlayBtn != null)
+                            playerFsPlayBtn.requestFocus();
+                    }
+                    return true;
+                }
+                View f = getCurrentFocus();
+                if (up) {
+                    if (f != lightProgress && lightProgress != null)
+                        lightProgress.requestFocus();
+                } else {
+                    if (f == lightProgress && playButton != null)
+                        playButton.requestFocus();
+                }
+                return true;
+            } catch (Throwable ignored) { return true; }
         }
         // v1.10.9 root-cause fix: content lives in a ScrollView,
         // whose arrow handling searches for focus only inside
@@ -1884,6 +2005,26 @@ public class MainActivity extends Activity {
         return sb.toString();
     }
 
+
+    /** Translation fetch capped at 3 seconds on its own thread:
+     *  a slow translation endpoint must never hold the surah's
+     *  written text or tracking hostage (v1.10.29). */
+    private java.util.List<String> fetchTranslationCapped(
+            final int surah, final int trId) {
+        final java.util.List<String>[] box = new java.util.List[1];
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try { box[0] = Api.surahTranslation(
+                        MainActivity.this, surah, trId); }
+                catch (Throwable ignored) {}
+            }
+        });
+        t.setDaemon(true);
+        t.start();
+        try { t.join(3000); } catch (Throwable ignored) {}
+        return box[0];
+    }
+
     private void screenReading(final int surah) {
         // v1.10.16 reading fix (Ali): the whole surah used to be
         // one giant non-focusable TextView — the remote could not
@@ -1992,16 +2133,31 @@ public class MainActivity extends Activity {
         loading.setGravity(Gravity.CENTER);
         holder.addView(loading);
         content.addView(holder);
-        io.execute(new Runnable() {
+        // v1.10.29: text is bundled in the APK. v1.10.30: load
+        // it on its OWN thread, never on the tracking pool —
+        // both tracking threads can be busy for a long time
+        // (timing fetches), and the reading page then never
+        // appeared for Ali. Bundled text is instant; the page
+        // must show immediately whatever tracking is doing.
+        Thread readingThread = new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    final List<String> verses = Api.surahText(MainActivity.this, surah);
+                    List<String> verses = null;
+                    boolean tajweedVerses = false;
+                    if (Prefs.tajweedOn(MainActivity.this)) {
+                        try {
+                            verses = Api.surahTajweedText(
+                                    MainActivity.this, surah);
+                            tajweedVerses = verses != null;
+                        } catch (Exception ignored) { verses = null; }
+                    }
+                    if (verses == null)
+                        verses = Api.surahText(MainActivity.this, surah);
+                    final List<String> fVerses = verses;
+                    final boolean fTajweed = tajweedVerses;
                     java.util.List<String> trans = null;
                     int trId = Lang.translationId(MainActivity.this);
-                    if (trId > 0) {
-                        try { trans = Api.surahTranslation(MainActivity.this, surah, trId); }
-                        catch (Exception ignored) {}
-                    }
+                    if (trId > 0) trans = fetchTranslationCapped(surah, trId);
                     final java.util.List<String> fTrans = trans;
                     ui.post(new Runnable() {
                         @Override public void run() {
@@ -2009,12 +2165,15 @@ public class MainActivity extends Activity {
                             holder.removeAllViews();
                             readingBlocks.clear();
                             int perBlock = phoneMode ? 3 : 5;
-                            for (int from = 0; from < verses.size(); from += perBlock) {
-                                int to = Math.min(verses.size(), from + perBlock);
+                            for (int from = 0; from < fVerses.size(); from += perBlock) {
+                                int to = Math.min(fVerses.size(), from + perBlock);
                                 android.text.SpannableStringBuilder sb =
                                         new android.text.SpannableStringBuilder();
                                 for (int i = from; i < to; i++) {
-                                    sb.append(verses.get(i).trim()).append(" ");
+                                    if (fTajweed)
+                                        Tajweed.append(sb, fVerses.get(i).trim());
+                                    else sb.append(fVerses.get(i).trim());
+                                    sb.append(" ");
                                     int markStart = sb.length();
                                     sb.append("﴿").append(arabicDigits(i + 1)).append("﴾");
                                     sb.setSpan(new android.text.style.ForegroundColorSpan(Ui.GOLD),
@@ -2085,6 +2244,8 @@ public class MainActivity extends Activity {
                 }
             }
         });
+        readingThread.setDaemon(true);
+        readingThread.start();
     }
 
     // ---------- reciters / player ----------
@@ -2278,7 +2439,7 @@ public class MainActivity extends Activity {
         lightProgress.setListener(new LightProgressView.Listener() {
             @Override public void onSeekFraction(float f) {
                 if (Player.duration() > 0) Player.seekTo((int) (f * Player.duration()));
-                lastTrackIndex = -2;
+                lastTrackIndex = -2; shownAyah = -1; shownWord = -1;
             }
             @Override public void onTogglePlay() { Player.savePosition(MainActivity.this); Player.toggle(); }
         });
@@ -2367,6 +2528,28 @@ public class MainActivity extends Activity {
                 b.setSingleLine(true);
             }
             panel.addView(row);
+            // v1.10.27: explicit focus chain inside the player —
+            // left/right walk the row, up goes to the seek line,
+            // down stays; focus can never escape to the menu.
+            for (int i = 0; i < tvBtns.length; i++) {
+                if (tvBtns[i].getId() == View.NO_ID)
+                    tvBtns[i].setId(View.generateViewId());
+            }
+            if (lightProgress.getId() == View.NO_ID)
+                lightProgress.setId(View.generateViewId());
+            for (int i = 0; i < tvBtns.length; i++) {
+                Button b = tvBtns[i];
+                b.setNextFocusUpId(lightProgress.getId());
+                b.setNextFocusDownId(b.getId());
+                int li = Lang.rtl(this) ? Math.min(tvBtns.length - 1, i + 1)
+                        : Math.max(0, i - 1);
+                int ri = Lang.rtl(this) ? Math.max(0, i - 1)
+                        : Math.min(tvBtns.length - 1, i + 1);
+                b.setNextFocusLeftId(tvBtns[li].getId());
+                b.setNextFocusRightId(tvBtns[ri].getId());
+            }
+            lightProgress.setNextFocusUpId(lightProgress.getId());
+            lightProgress.setNextFocusDownId(playButton.getId());
         }
         // v1.10.16 (Ali, receiver photo): no retry button and no
         // technical error text in the player UI (log only); the
@@ -2463,7 +2646,10 @@ public class MainActivity extends Activity {
         try {
             if (r == null || surah <= 0) return;
             final String key = r.code + "|" + surah;
-            if (key.equals(trackKey) || key.equals(trackingScheduledKey))
+            boolean loadedOk = key.equals(trackKey) && !trackLoadFailed
+                    && trackWords != null && !trackWords.isEmpty();
+            if (loadedOk || key.equals(trackingScheduledKey)
+                    || trackLoadInFlight)
                 return;
             trackingScheduledKey = key;
             try { CrashLog.appendMessage(this, "تشخيص الصوت",
@@ -2482,7 +2668,23 @@ public class MainActivity extends Activity {
                         if (!Player.isPlaying()) {
                             // Still fetching/preparing: wait quietly,
                             // exactly like the mini-player.
-                            ui.postDelayed(this, 2000);
+                            ui.postDelayed(this, 1000);
+                            return;
+                        }
+                        if (trackLoadInFlight) return;
+                        // Retry a failed load at most every 20s
+                        // while playing (v1.10.27), never in a loop
+                        // competing with the audio.
+                        long sinceAttempt = System.currentTimeMillis()
+                                - trackLoadAttemptMs;
+                        if (key.equals(trackKey) && trackLoadFailed
+                                && sinceAttempt < 20000) {
+                            trackingScheduledKey = "";
+                            ui.postDelayed(new Runnable() {
+                                @Override public void run() {
+                                    scheduleTrackingWhenPlaying(r, surah);
+                                }
+                            }, 20000 - sinceAttempt);
                             return;
                         }
                         trackingScheduledKey = "";
@@ -2493,7 +2695,7 @@ public class MainActivity extends Activity {
                         loadTracking(r, surah);
                     } catch (Throwable ignored) {}
                 }
-            }, 5000);
+            }, 1000);
         } catch (Throwable ignored) {}
     }
 
@@ -2503,7 +2705,9 @@ public class MainActivity extends Activity {
         Api.Recitation cr = Player.recitation();
         int cs = Player.surah();
         if (cr != null && cs > 0 && trackText != null
-                && !(cr.code + "|" + cs).equals(trackKey)) {
+                && (!(cr.code + "|" + cs).equals(trackKey)
+                        || trackLoadFailed
+                        || trackWords == null || trackWords.isEmpty())) {
             // v1.10.20: was loadTracking() immediately here, which
             // defeated the deferral and competed with the audio
             // fetch; the mini-player never does this.
@@ -2549,7 +2753,11 @@ public class MainActivity extends Activity {
                     // like the mini-player strip, which works
                     // immediately for him. Fast polling resumes
                     // only once playback is actually playing.
-                    if (Player.isPlaying()) updateHighlight();
+                    // Cheap (index compare; renders only on
+                    // change) and must also run while paused so
+                    // seeking/pausing shows the ayah at the
+                    // current position, not a stale one.
+                    updateHighlight();
                     // v1.10.25: voice listening follows playback;
                     // stops itself when paused/fetching/leaving.
                     syncVoiceTracking();
@@ -2681,6 +2889,14 @@ public class MainActivity extends Activity {
         // mapped = audioAnchor + (t - timingAnchor) * scale.
         long timingAnchor, audioAnchor;
         double scale = 1.0;
+        // v1.10.27: Al-Fatiha in Warsh/Qalun/Duri timings carries
+        // the basmala as segment 0 and ayahs 1..7 after it (the
+        // last Hafs ayah split in two), while the displayed Hafs
+        // text counts the basmala as ayah 1. Without this mapping
+        // every displayed ayah was one behind what was heard.
+        boolean fatihaShift = false;
+        int audioDur = 0;
+        int displayAyahCount = 0;
     }
 
     /**
@@ -2727,23 +2943,31 @@ public class MainActivity extends Activity {
                 wordsPerAyah.put(w.ayah, n == null ? 1 : n + 1);
                 if (w.ayah > maxAyah) maxAyah = w.ayah;
             }
+            int expectedAyahs = (surah >= 1 && surah <= 114)
+                    ? Data.AYAH_COUNTS[surah - 1] : maxAyah;
             java.util.Set<Integer> seenAyahs = new java.util.HashSet<>();
             long firstStart = Long.MAX_VALUE, timingEnd = 0, prevStart = -1;
             int minAyah = Integer.MAX_VALUE, maxSeen = 0;
             int badWord = 0, total = 0;
             for (Api.Timing t : in) {
-                if (t.ayah < 1 || t.ayah > maxAyah) continue;
-                seenAyahs.add(t.ayah);
-                if (t.ayah < minAyah) minAyah = t.ayah;
-                if (t.ayah > maxSeen) maxSeen = t.ayah;
+                if (t.ayah < 1) continue;
+                // Madani/Basri counts can exceed the Hafs count
+                // (e.g. Warsh At-Tawba 130 vs 129): clamp to the
+                // last displayed ayah instead of dropping it and
+                // later rendering a non-existent ayah (v1.10.27).
+                int dispAyah = Math.min(t.ayah, expectedAyahs);
+                seenAyahs.add(dispAyah);
+                if (dispAyah < minAyah) minAyah = dispAyah;
+                if (dispAyah > maxSeen) maxSeen = dispAyah;
                 total++;
                 if (t.startMs < firstStart) firstStart = t.startMs;
                 if (t.endMs > timingEnd) timingEnd = t.endMs;
                 if (t.startMs < prevStart - 2000) return null; // unsorted
                 prevStart = Math.max(prevStart, t.startMs);
                 if (wordLevel) {
-                    Integer n = wordsPerAyah.get(t.ayah);
-                    if (n == null || t.word > n + 1) badWord++;
+                    Integer n = wordsPerAyah.get(
+                            Math.min(t.ayah, expectedAyahs));
+                    if (n == null || t.word > n + 3) badWord++;
                 }
             }
             if (total == 0 || timingEnd <= 0 || firstStart == Long.MAX_VALUE)
@@ -2751,9 +2975,12 @@ public class MainActivity extends Activity {
             // Cover (almost) every ayah, from the start to the
             // LAST ayah. 0.8, not 0.9: Al-Fatiha word timings may
             // legitimately start at ayah 2 (6/7 = 85%).
-            if (seenAyahs.size() < Math.max(1, (int) Math.ceil(maxAyah * 0.8)))
+            if (seenAyahs.size() < Math.max(1,
+                    (int) Math.ceil(expectedAyahs * 0.8)))
                 return null;
-            if (minAyah > 2 || maxSeen < maxAyah) return null;
+            // Missing only the first or only the last ayah is
+            // repaired in copyTimings; missing more is rejected.
+            if (minAyah > 2 || maxSeen < expectedAyahs - 1) return null;
             if (wordLevel && badWord > total / 10) return null;
             // Basmala evidence from ayah timings (ayah 0 segment).
             boolean basmalaPossible = surah != 1 && surah != 9;
@@ -2765,6 +2992,16 @@ public class MainActivity extends Activity {
             long timingAnchor = firstStart;
             ValidatedTimings v = new ValidatedTimings();
             v.timingAnchor = timingAnchor;
+            v.audioDur = audioDur;
+            v.displayAyahCount = expectedAyahs;
+            boolean riwayahMadani = trackRiwayah != null
+                    && (trackRiwayah.contains("ورش")
+                    || trackRiwayah.contains("قالون")
+                    || trackRiwayah.contains("السوسي")
+                    || (trackRiwayah.contains("الدوري")
+                            && trackRiwayah.contains("عمرو")));
+            v.fatihaShift = surah == 1 && maxSeen >= 7
+                    && (basmalaEnd > 0 || (ayahIn == null && riwayahMadani));
             double rel = Math.abs(audioDur - timingEnd) / (double) audioDur;
             // 1) Exact fit: audio and timings agree on basmala.
             if (rel <= 0.02 || Math.abs(audioDur - timingEnd) <= 2500) {
@@ -2843,9 +3080,20 @@ public class MainActivity extends Activity {
             ValidatedTimings v) {
         List<Api.Timing> out = new ArrayList<>();
         for (Api.Timing t : in) {
-            if (t.ayah < 1) continue; // basmala segment is not shown
+            if (t.ayah < 0) continue;
+            if (t.ayah == 0 && !v.fatihaShift) continue; // basmala
             Api.Timing n = new Api.Timing();
-            n.ayah = t.ayah; n.word = t.word; n.occurrence = t.occurrence;
+            if (v.fatihaShift) {
+                // Segment 0 = basmala = displayed ayah 1; timing
+                // ayahs 1..7 = displayed 2..7,7 (last split).
+                n.ayah = t.ayah == 0 ? 1 : Math.min(7, t.ayah + 1);
+                n.word = (t.ayah == 7 && t.word > 0) ? t.word + 4 : t.word;
+            } else {
+                n.ayah = v.displayAyahCount > 0
+                        ? Math.min(t.ayah, v.displayAyahCount) : t.ayah;
+                n.word = t.word;
+            }
+            n.occurrence = t.occurrence;
             n.startMs = Math.max(0, v.audioAnchor
                     + Math.round((t.startMs - v.timingAnchor) * v.scale));
             n.endMs = Math.max(n.startMs, v.audioAnchor
@@ -2857,6 +3105,26 @@ public class MainActivity extends Activity {
                 return Long.compare(a.startMs, b.startMs);
             }
         });
+        // Repair a missing first/last ayah (v1.10.27) so the
+        // display never jumps to a wrong ayah at the edges.
+        if (!out.isEmpty() && v.displayAyahCount > 0) {
+            if (out.get(0).ayah > 1) {
+                Api.Timing first = new Api.Timing();
+                first.ayah = 1; first.word = 0;
+                first.startMs = 0;
+                first.endMs = out.get(0).startMs;
+                out.add(0, first);
+            }
+            int maxAyah = 0;
+            for (Api.Timing t : out) if (t.ayah > maxAyah) maxAyah = t.ayah;
+            if (maxAyah == v.displayAyahCount - 1 && v.audioDur > 0) {
+                Api.Timing last = new Api.Timing();
+                last.ayah = v.displayAyahCount; last.word = 0;
+                last.startMs = out.get(out.size() - 1).endMs;
+                last.endMs = v.audioDur;
+                if (last.startMs < v.audioDur) out.add(last);
+            }
+        }
         return out;
     }
 
@@ -2916,6 +3184,11 @@ public class MainActivity extends Activity {
             final String key = r.code + "|" + surah;
             trackKey = key;
             trackSurah = surah;
+            trackRiwayah = r.riwayah == null ? "" : r.riwayah;
+            trackStyle = r.style == null ? "" : r.style;
+            trackLoadAttemptMs = System.currentTimeMillis();
+            trackLoadInFlight = true;
+            trackLoadFailed = false;
             trackWords = null; trackWordsByAyah = null; trackTimings = null;
             trackExact = false;
             trackNote = null;
@@ -2923,47 +3196,54 @@ public class MainActivity extends Activity {
             shownAyah = -1; shownWord = -1; lastMiniAyah = -1;
             if (trackStatus != null) trackStatus.setText(Lang.s("جارٍ تحميل نص السورة وتوقيتات الكلمات..."));
             if (trackText != null) trackText.setText("");
-            io.execute(new Runnable() {
+            trackIo.execute(new Runnable() {
                 @Override public void run() {
                     try {
-                        if (!key.equals(trackKey)) return; // stale before any work
+                        if (!key.equals(trackKey)) return; // stale; newer load owns the flag // stale before any work
                         List<Api.Word> words = null;
                         List<Api.Timing> timings = null;
                         boolean wordLevel = false;
                         String note = null;
-                        // v1.10.24 (Ali): ayah text from Assabile
-                        // itself first (its track page carries the
-                        // full Uthmani text), Quran.com words as
-                        // fallback.
-                        try {
-                            java.util.Map<Integer, String> atext =
-                                    Api.assabileSurahText(
-                                            MainActivity.this, r, surah);
-                            if (atext != null && !atext.isEmpty()) {
-                                words = new ArrayList<>();
-                                for (java.util.Map.Entry<Integer, String> e
-                                        : atext.entrySet()) {
-                                    String[] parts = e.getValue().trim()
-                                            .split("\\s+");
-                                    for (int j = 0; j < parts.length; j++) {
-                                        Api.Word w = new Api.Word();
-                                        w.ayah = e.getKey();
-                                        w.position = j + 1;
-                                        w.text = parts[j];
-                                        words.add(w);
+                        // v1.10.29 (Ali: only As-Saffat's written
+                        // text came, no other surah; fix tracking):
+                        // the surah's written text and words come
+                        // from the text bundled in the APK first —
+                        // instant, offline, validated for exactly
+                        // this surah — instead of two Assabile page
+                        // fetches that could fail, hang, or serve a
+                        // poisoned cache and leave tracking with no
+                        // text at all. Assabile text and the plain
+                        // verse split remain only as fallbacks if
+                        // the bundled asset were ever unreadable.
+                        try { words = Api.surahWords(MainActivity.this, surah); }
+                        catch (Throwable ignored) { words = null; }
+                        if (words != null && !words.isEmpty())
+                            diagTracking("ayah text bundled, words=" + words.size());
+                        if (!key.equals(trackKey)) return; // stale; newer load owns the flag
+                        if (words == null || words.isEmpty()) {
+                            try {
+                                java.util.Map<Integer, String> atext =
+                                        Api.assabileSurahText(
+                                                MainActivity.this, r, surah);
+                                if (atext != null && !atext.isEmpty()) {
+                                    words = new ArrayList<>();
+                                    for (java.util.Map.Entry<Integer, String> e
+                                            : atext.entrySet()) {
+                                        String[] parts = e.getValue().trim()
+                                                .split("\\s+");
+                                        for (int j = 0; j < parts.length; j++) {
+                                            Api.Word w = new Api.Word();
+                                            w.ayah = e.getKey();
+                                            w.position = j + 1;
+                                            w.text = parts[j];
+                                            words.add(w);
+                                        }
                                     }
                                 }
-                                diagTracking("ayah text from Assabile, ayahs="
-                                        + atext.size());
-                            }
-                        } catch (Throwable ignored) { words = null; }
-                        if (words == null || words.isEmpty()) {
-                            try { words = Api.surahWords(MainActivity.this, surah); }
-                            catch (Throwable ignored) {}
+                            } catch (Throwable ignored) { words = null; }
                         }
-                        if (!key.equals(trackKey)) return;
+                        if (!key.equals(trackKey)) return; // stale; newer load owns the flag
                         if (words == null || words.isEmpty()) {
-                            // fallback: split Uthmani verse text into words
                             try {
                                 List<String> verses = Api.surahText(MainActivity.this, surah);
                                 words = new ArrayList<>();
@@ -2977,7 +3257,81 @@ public class MainActivity extends Activity {
                                 }
                             } catch (Throwable ignored) {}
                         }
-                        if (!key.equals(trackKey)) return;
+                        if (!key.equals(trackKey)) return; // stale; newer load owns the flag
+                        // v1.10.31 (Ali: verses fetch fine, but no
+                        // highlight/tracking of the ayah being
+                        // read): publish the bundled words NOW with
+                        // estimated ayah/word tracking so the
+                        // highlight moves with the voice from the
+                        // start, instead of showing nothing/static
+                        // while timing candidates are fetched over
+                        // the network (on a slow receiver that
+                        // could outlast a short surah). Exact
+                        // timings replace this when they arrive;
+                        // the note says approximate until then.
+                        if (words != null && !words.isEmpty()) {
+                            try {
+                                java.util.Map<Integer, List<Api.Word>> earlyByAyah =
+                                        new java.util.HashMap<>();
+                                for (Api.Word w : words) {
+                                    List<Api.Word> l = earlyByAyah.get(w.ayah);
+                                    if (l == null) { l = new ArrayList<>(); earlyByAyah.put(w.ayah, l); }
+                                    l.add(w);
+                                }
+                                List<Api.Timing> earlyTimings = null;
+                                boolean earlyWord = false;
+                                int earlyDur = Player.duration();
+                                String earlyUrl = Player.currentSourceUrl();
+                                if (earlyDur > 0 && (earlyUrl == null
+                                        || !earlyUrl.contains("hisb-"))) {
+                                    List<Api.Timing> est = estimatedAyahTimings(
+                                            words, surah, earlyDur);
+                                    if (est != null && !est.isEmpty()) {
+                                        List<Api.Timing> wt = synthesizeWordTimings(est, words);
+                                        if (wt != null && !wt.isEmpty()) {
+                                            earlyTimings = wt; earlyWord = true;
+                                        } else earlyTimings = est;
+                                    }
+                                }
+                                final List<Api.Word> eWords = words;
+                                final java.util.Map<Integer, List<Api.Word>> eByAyah = earlyByAyah;
+                                final List<Api.Timing> eTimings = earlyTimings;
+                                final boolean eWord = earlyWord;
+                                ui.post(new Runnable() {
+                                    @Override public void run() {
+                                        try {
+                                            if (!key.equals(trackKey)) return;
+                                            if (trackWords != null
+                                                    && !trackWords.isEmpty()
+                                                    && trackTimings != null
+                                                    && !trackTimings.isEmpty()
+                                                    && trackExact) return;
+                                            trackWords = eWords;
+                                            trackWordsByAyah = eByAyah;
+                                            if (eTimings != null) {
+                                                trackTimings = eTimings;
+                                                trackWordLevel = eWord;
+                                            }
+                                            trackExact = false;
+                                            trackNote = Lang.s("تتبّع تقريبي، وقد يختلف قليلًا عن المسموع");
+                                            if (trackStatus != null) {
+                                                trackStatus.setText(trackNote);
+                                                trackStatus.setVisibility(View.VISIBLE);
+                                            }
+                                            lastTrackIndex = -2;
+                                            shownAyah = -1; shownWord = -1;
+                                            lastMiniAyah = -1;
+                                            updateHighlight();
+                                        } catch (Throwable ignored) {}
+                                    }
+                                });
+                                diagTracking("early tracking published words="
+                                        + words.size() + " timings="
+                                        + (earlyTimings == null ? 0 : earlyTimings.size())
+                                        + " word=" + earlyWord);
+                            } catch (Throwable ignored) {}
+                        }
+                        if (!key.equals(trackKey)) return; // stale; newer load owns the flag
                         // v1.10.23 (Ali diagnosed it himself): in
                         // some surahs the audio starts with the
                         // basmala and in others it does not, and
@@ -2996,6 +3350,16 @@ public class MainActivity extends Activity {
                         // Al-Fatiha it is ayah 1 itself, so no
                         // basmala shift is ever applied there.
                         int audioDur = Player.duration();
+                        // Duration can still be unknown (-1) in the
+                        // first moments of playback; validating
+                        // against it rejected every exact set for
+                        // the whole surah. Wait briefly for it on
+                        // this background thread (audio untouched).
+                        for (int waitTry = 0; audioDur <= 0 && waitTry < 20
+                                && key.equals(trackKey); waitTry++) {
+                            try { Thread.sleep(500); } catch (Throwable ignored) {}
+                            audioDur = Player.duration();
+                        }
                         String playingUrl = Player.currentSourceUrl();
                         // v1.10.26 (Ali: tracking must work for
                         // every reciter and every reading added,
@@ -3023,13 +3387,137 @@ public class MainActivity extends Activity {
                         //    a confidently wrong ayah.
                         double bestErr = Double.MAX_VALUE;
                         boolean[] wlBox = new boolean[1];
+                        // v1.10.28 radical fix: exact-file word
+                        // timings first, unscaled. The player
+                        // already preferred that exact file; if
+                        // it is the one playing, its forced-
+                        // aligned timings ARE the heard ayah/word.
                         try {
+                            Api.ExactRecording ex = Api.exactRecording(
+                                    MainActivity.this, r);
+                            if (ex != null && playingUrl != null
+                                    && playingUrl.startsWith(ex.audioFolder)
+                                    && audioDur > 0) {
+                                List<Api.Timing> et = Api.exactWordTimings(
+                                        MainActivity.this, ex.slug, surah);
+                                long lastEnd = 0;
+                                for (Api.Timing t : et)
+                                    if (t.endMs > lastEnd) lastEnd = t.endMs;
+                                // Outro silence is normal; a last
+                                // word far past the file end means
+                                // the file changed under the timings.
+                                if (lastEnd > 0 && lastEnd <= audioDur + 3000
+                                        && lastEnd >= audioDur * 0.7) {
+                                    boolean fatihaShift = surah == 1
+                                            && !("hafs".equals(ex.riwayah)
+                                            || "shubah".equals(ex.riwayah)
+                                            || "bazzi".equals(ex.riwayah));
+                                    int maxAyah = Data.AYAH_COUNTS[surah - 1];
+                                    List<Api.Timing> mapped = new ArrayList<>();
+                                    for (Api.Timing t : et) {
+                                        Api.Timing n = new Api.Timing();
+                                        if (fatihaShift) {
+                                            n.ayah = Math.min(7, t.ayah + 1);
+                                            n.word = t.ayah == 7
+                                                    ? t.word + 4 : t.word;
+                                        } else {
+                                            n.ayah = Math.min(t.ayah, maxAyah);
+                                            n.word = t.word;
+                                        }
+                                        n.startMs = t.startMs;
+                                        n.endMs = t.endMs;
+                                        n.occurrence = 1;
+                                        mapped.add(n);
+                                    }
+                                    timings = mapped;
+                                    wordLevel = true;
+                                    bestErr = -2;
+                                    note = null;
+                                    diagTracking("exact-file timings slug="
+                                            + ex.slug + " riwayah=" + ex.riwayah
+                                            + " words=" + mapped.size()
+                                            + " lastEnd=" + lastEnd
+                                            + " audioDur=" + audioDur);
+                                } else {
+                                    diagTracking("exact-file timings rejected slug="
+                                            + ex.slug + " lastEnd=" + lastEnd
+                                            + " audioDur=" + audioDur);
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        try {
+                            // v1.10.33 (Ali approved): MP3Quran
+                            // tracking is PRIMARY now, tried
+                            // before Assabile sets; the player
+                            // already preferred MP3Quran's own
+                            // file, so these timings belong to
+                            // the file heard. Exact-file timings
+                            // above (also an MP3Quran file) still
+                            // win. Assabile/estimated remain for
+                            // whoever has no MP3Quran timings.
+                            if (bestErr < -1)
+                                throw new Exception("exact timings in charge");
+                            java.util.List<Api.TimingCandidate> cands =
+                                    Api.timingCandidates(MainActivity.this,
+                                            r.reciterName, r.riwayah, r.style, surah);
+                            for (Api.TimingCandidate cand : cands) {
+                                if (bestErr < 0) break; // exact file already
+                                if (!key.equals(trackKey)) return; // stale; newer load owns the flag
+                                try {
+                                    List<Api.Timing> wt = null;
+                                    try { wt = Api.wordTimingsForCode(
+                                            MainActivity.this, cand.code, surah); }
+                                    catch (Throwable ignored) {}
+                                    List<Api.Timing> at = null;
+                                    try { at = Api.ayahTimingsForCode(
+                                            MainActivity.this, cand.code, surah); }
+                                    catch (Throwable ignored) {}
+                                    ValidatedTimings v = validateAyahFirst(
+                                            wt, at, words, surah, audioDur,
+                                            wlBox);
+                                    boolean exactFile = playingUrl != null
+                                            && (playingUrl.equals(Api.mp3CdnUrl(
+                                                    cand.code, surah))
+                                            || (cand.audioBase != null
+                                            && !cand.audioBase.isEmpty()
+                                            && playingUrl.startsWith(
+                                                    cand.audioBase)));
+                                    if (v != null && exactFile) v.error = -1;
+                                    if (v != null && v.error < bestErr) {
+                                        bestErr = v.error;
+                                        timings = v.timings;
+                                        wordLevel = wlBox[0];
+                                        note = trackingNote(v, wordLevel);
+                                        diagTracking("mp3quran timings accepted code="
+                                                + cand.code + " riwayah=" + cand.riwayah
+                                                + " style=" + cand.style
+                                                + " word=" + wordLevel
+                                                + " exactFile=" + exactFile
+                                                + " audioDur=" + audioDur
+                                                + " err=" + v.error
+                                                + " mode=" + v.mode);
+                                    } else {
+                                        diagTracking("mp3quran timings rejected code="
+                                                + cand.code + " audioDur=" + audioDur);
+                                    }
+                                } catch (Throwable ignored) {}
+                                if (bestErr < 0) break;
+                                if (wordLevel && bestErr <= 0.02) break;
+                            }
+                        } catch (Throwable ignored) {}
+                        try {
+                            // MP3Quran exact/near-exact word
+                            // timings end the search; a merely
+                            // scaled set still lets an Assabile
+                            // exact-file set compete on error.
+                            if (bestErr < 0 || (wordLevel && bestErr <= 0.02))
+                                throw new Exception("mp3quran timings good enough");
                             for (Api.AssabileTimingSet set
                                     : Api.assabileTimingSetsFor(
                                             MainActivity.this,
                                             r.reciterName, r.riwayah,
                                             r.style)) {
-                                if (!key.equals(trackKey)) return;
+                                if (!key.equals(trackKey)) return; // stale; newer load owns the flag
                                 try {
                                     Api.AssabileTimings at2 =
                                             Api.assabileTimings(
@@ -3061,65 +3549,106 @@ public class MainActivity extends Activity {
                                     }
                                 } catch (Throwable ignored) {}
                                 if (bestErr < 0) break; // exact file
+                                // Near-exact word timings: stop
+                                // fetching more sets (v1.10.27) —
+                                // evaluating every candidate made
+                                // tracking arrive minutes late.
+                                if (wordLevel && bestErr <= 0.02) break;
                             }
                         } catch (Throwable ignored) {}
-                        if (!key.equals(trackKey)) return;
-                        try {
-                            java.util.List<Api.TimingCandidate> cands =
-                                    Api.timingCandidates(MainActivity.this,
-                                            r.reciterName, r.riwayah, r.style, surah);
-                            for (Api.TimingCandidate cand : cands) {
-                                if (bestErr < 0) break; // exact file already
-                                if (!key.equals(trackKey)) return;
-                                try {
-                                    List<Api.Timing> wt = null;
-                                    try { wt = Api.wordTimingsForCode(
-                                            MainActivity.this, cand.code, surah); }
-                                    catch (Throwable ignored) {}
-                                    List<Api.Timing> at = null;
-                                    try { at = Api.ayahTimingsForCode(
-                                            MainActivity.this, cand.code, surah); }
-                                    catch (Throwable ignored) {}
-                                    ValidatedTimings v = validateAyahFirst(
-                                            wt, at, words, surah, audioDur,
-                                            wlBox);
-                                    boolean exactFile = cand.audioBase != null
-                                            && !cand.audioBase.isEmpty()
-                                            && playingUrl != null
-                                            && playingUrl.startsWith(
-                                                    cand.audioBase);
-                                    if (v != null && exactFile) v.error = -1;
-                                    if (v != null && v.error < bestErr) {
-                                        bestErr = v.error;
-                                        timings = v.timings;
-                                        wordLevel = wlBox[0];
-                                        note = trackingNote(v, wordLevel);
-                                        diagTracking("mp3quran timings accepted code="
-                                                + cand.code + " riwayah=" + cand.riwayah
-                                                + " style=" + cand.style
-                                                + " word=" + wordLevel
-                                                + " exactFile=" + exactFile
-                                                + " audioDur=" + audioDur
-                                                + " err=" + v.error
-                                                + " mode=" + v.mode);
-                                    } else {
-                                        diagTracking("mp3quran timings rejected code="
-                                                + cand.code + " audioDur=" + audioDur);
+                        if (!key.equals(trackKey)) return; // stale; newer load owns the flag
+                        // v1.10.29: words already carry the
+                        // Quran.com segmentation word timings
+                        // expect (bundled text, pause marks merged
+                        // into their word), so no re-fetch/replace
+                        // of the displayed text after timings.
+                        // v1.10.28: non-exact timings are only a
+                        // shape. Snap ayah boundaries to the real
+                        // pauses in the downloaded file, and when
+                        // only ayah timings exist, place words
+                        // inside their (snapped) ayah by letter
+                        // length so the word moves with the voice
+                        // instead of not moving at all. Honest
+                        // note either way; exact timings untouched.
+                        // v1.10.29 (Ali: audio stops every second
+                        // while tracking): decoding the whole file
+                        // for pause-snapping competed with playback
+                        // on weak receivers. Only APPROXIMATE
+                        // timings (error > 8% or estimated) need
+                        // it; exact/close timings are untouched
+                        // and never trigger a decode.
+                        if ((bestErr > 0.08 || timings == null)
+                                && key.equals(trackKey)) {
+                            try {
+                                if (timings == null && words != null
+                                        && !words.isEmpty() && audioDur > 0
+                                        && (playingUrl == null
+                                        || !playingUrl.contains("hisb-"))) {
+                                    timings = estimatedAyahTimings(words,
+                                            surah, audioDur);
+                                    wordLevel = false;
+                                    bestErr = 1.0;
+                                }
+                                if (timings != null && !timings.isEmpty()) {
+                                    // v1.10.30 (Ali, 1.10.29: audio
+                                    // stops a lot): pause-snapping
+                                    // decoded the WHOLE file with a
+                                    // second codec while the
+                                    // recitation plays; on his
+                                    // receiver that still cut the
+                                    // audio even restricted and at
+                                    // background priority. Removed
+                                    // from the playback path entirely:
+                                    // approximate timings stay as
+                                    // they are, honestly labelled,
+                                    // and nothing competes with the
+                                    // playing audio. Audio first.
+                                    diagTracking("pause-snap skipped: "
+                                            + "no decode during playback");
+                                    if (!wordLevel && words != null
+                                            && !words.isEmpty()) {
+                                        List<Api.Timing> wt2 =
+                                                synthesizeWordTimings(
+                                                        timings, words);
+                                        if (wt2 != null && !wt2.isEmpty()) {
+                                            timings = wt2;
+                                            wordLevel = true;
+                                        }
                                     }
-                                } catch (Throwable ignored) {}
-                                if (bestErr < 0) break;
-                            }
-                        } catch (Throwable ignored) {}
-                        if (!key.equals(trackKey)) return;
-                        final boolean fExact = wordLevel && bestErr <= 0.08;
+                                    if (bestErr > 0.08)
+                                        note = Lang.s("تتبّع تقريبي، وقد يختلف قليلًا عن المسموع");
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                        // Ayah-only timings that fit (exact file
+                        // full-surah set / close ayah set) used to
+                        // show the ayah with NO gold word at all.
+                        // Place words inside their validated ayah
+                        // boundaries so a word always lights; the
+                        // ayah is exact, the word inside it is
+                        // approximate and the note says so.
+                        boolean realWordTimings = wordLevel;
+                        if (timings != null && !timings.isEmpty()
+                                && !wordLevel && words != null
+                                && !words.isEmpty()) {
+                            try {
+                                List<Api.Timing> wt2 = synthesizeWordTimings(timings, words);
+                                if (wt2 != null && !wt2.isEmpty()) {
+                                    timings = wt2;
+                                    wordLevel = true;
+                                    if (note == null || note.equals(Lang.s(
+                                            "تظهر الآية الحالية فقط وتُستبدل مع انتقال القارئ (توقيت الكلمات غير متوفر لهذه التلاوة)")))
+                                        note = Lang.s("الآية دقيقة، وتحديد الكلمة داخلها تقريبي (لا توقيتات كلمات لهذه التلاوة)");
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                        final boolean fExact = realWordTimings && bestErr <= 0.08;
                         if (timings == null) note = Lang.s("تتبّع تقديري للآية فقط دون تحديد كلمة (لا توقيتات دقيقة مطابقة لهذا الصوت)");
                         java.util.List<String> translations = null;
                         int trId = Lang.translationId(MainActivity.this);
-                        if (trId > 0 && key.equals(trackKey)) {
-                            try { translations = Api.surahTranslation(MainActivity.this, surah, trId); }
-                            catch (Throwable ignored) {}
-                        }
-                        if (!key.equals(trackKey)) return;
+                        if (trId > 0 && key.equals(trackKey))
+                            translations = fetchTranslationCapped(surah, trId);
+                        if (!key.equals(trackKey)) return; // stale; newer load owns the flag
                         // Index words by ayah once, off the UI thread.
                         java.util.Map<Integer, List<Api.Word>> byAyah = null;
                         if (words != null && !words.isEmpty()) {
@@ -3139,7 +3668,13 @@ public class MainActivity extends Activity {
                         ui.post(new Runnable() {
                             @Override public void run() {
                                 try {
-                                    if (!key.equals(trackKey)) return;
+                                    if (!key.equals(trackKey)) return; // stale; newer load owns the flag
+                                    // v1.10.30: this flag was never
+                                    // cleared on success, so after the
+                                    // first load, tracking never
+                                    // loaded again for any later
+                                    // surah/reciter (Ali: no tracking).
+                                    trackLoadInFlight = false;
                                     trackWords = fWords;
                                     trackWordsByAyah = fByAyah;
                                     trackTimings = fTimings;
@@ -3160,7 +3695,12 @@ public class MainActivity extends Activity {
                                 } catch (Throwable ignored) {}
                             }
                         });
-                    } catch (Throwable ignored) {}
+                    } catch (Throwable ignored) {
+                        if (key.equals(trackKey)) {
+                            trackLoadInFlight = false;
+                            trackLoadFailed = true;
+                        }
+                    }
                 }
             });
         } catch (Throwable ignored) {}
@@ -3171,6 +3711,24 @@ public class MainActivity extends Activity {
         return 1;
     }
 
+    /** Gold spans on a DISPLAYED spannable copy; returns them
+     *  so they can be removed when the word moves. */
+    private Object[] applyGoldHighlight(SpannableStringBuilder target,
+                                        int[] hl) {
+        if (target == null || hl == null || hl[1] > target.length())
+            return null;
+        Object bg = new BackgroundColorSpan(Color.parseColor("#FFD600"));
+        Object fg = new ForegroundColorSpan(Color.parseColor("#000000"));
+        Object bold = new StyleSpan(Typeface.BOLD);
+        target.setSpan(bg, hl[0], hl[1],
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        target.setSpan(fg, hl[0], hl[1],
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        target.setSpan(bold, hl[0], hl[1],
+                Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return new Object[]{bg, fg, bold};
+    }
+
     /** Show ONLY one ayah in the tracking box, highlighting the current word. */
     private void renderCurrentAyah(int ayah, int wordPosition) {
         try { renderCurrentAyahInner(ayah, wordPosition); }
@@ -3179,12 +3737,13 @@ public class MainActivity extends Activity {
     private void renderCurrentAyahInner(int ayah, int wordPosition) {
         if (trackText == null) return;
         if (ayah == shownAyah && wordPosition == shownWord) return;
+        boolean ayahChanged = ayah != shownAyah;
         shownAyah = ayah; shownWord = wordPosition; shownWordOffset = -1;
-        if (trackAyahLabel != null) {
+        if (ayahChanged && trackAyahLabel != null) {
             trackAyahLabel.setText(Lang.s("سورة ") + Lang.surahName(Math.max(1, trackSurah))
                     + Lang.s(" - الآية ") + ayah);
         }
-        if (translationText != null) {
+        if (ayahChanged && translationText != null) {
             if (transList != null && transSurah == trackSurah
                     && ayah >= 1 && ayah <= transList.size()) {
                 translationText.setText(Lang.t(this, "translation") + ": " + transList.get(ayah - 1));
@@ -3200,71 +3759,136 @@ public class MainActivity extends Activity {
         List<Api.Word> words = trackWordsByAyah != null
                 ? trackWordsByAyah.get(ayah) : null;
         if (words == null || words.isEmpty()) {
-            // timing ayah not in text (e.g. intro): show first ayah
-            int first = firstTrackAyah();
-            if (ayah != first) {
+            // v1.10.27: timing ayah not in the displayed text
+            // (other riwayah count / partial text) used to jump
+            // back to ayah 1 — a plainly wrong display. Show the
+            // nearest ayah that exists instead.
+            int nearest = -1;
+            if (trackWordsByAyah != null) {
+                for (Integer a : trackWordsByAyah.keySet())
+                    if (a <= ayah && a > nearest) nearest = a;
+                if (nearest < 0)
+                    for (Integer a : trackWordsByAyah.keySet())
+                        if (nearest < 0 || a < nearest) nearest = a;
+            }
+            if (nearest > 0 && nearest != ayah) {
                 shownAyah = -1;
-                renderCurrentAyahInner(first, 0);
+                renderCurrentAyahInner(nearest, 0);
             }
             return;
         }
-        // Smaller type for long ayahs so they fit/scroll elegantly in the box.
-        float sp = words.size() <= 12 ? 34f : words.size() <= 30 ? 30f
-                : words.size() <= 65 ? 25f : 21f;
-        if (phoneMode) sp -= 9f; // phone: ayah fits without a huge box
-        trackText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sp);
-        StringBuilder sb = new StringBuilder();
-        int hlStart = -1, hlEnd = -1;
-        for (Api.Word w : words) {
-            if (sb.length() > 0) sb.append(' ');
-            int start = sb.length();
-            sb.append(w.text);
-            if ((trackWordLevel || voiceHighlightActive(ayah, wordPosition))
-                    && wordPosition > 0 && w.position == wordPosition) {
-                hlStart = start; hlEnd = sb.length(); shownWordOffset = start;
+        boolean tajweed = Prefs.tajweedOn(this);
+        boolean sameAyahRendered = renderedBaseSsb != null
+                && renderedForView == trackText
+                && renderedSurah == trackSurah && renderedAyah == ayah
+                && renderedTajweed == tajweed;
+        if (!sameAyahRendered) {
+            // Smaller type for long ayahs so they fit/scroll
+            // elegantly in the box. Set only on ayah change:
+            // setTextSize forces a full re-layout.
+            float sp = words.size() <= 12 ? 34f : words.size() <= 30 ? 30f
+                    : words.size() <= 65 ? 25f : 21f;
+            if (phoneMode) sp -= 9f;
+            trackText.setTextSize(
+                    android.util.TypedValue.COMPLEX_UNIT_SP, sp);
+            SpannableStringBuilder ssb = new SpannableStringBuilder();
+            renderedWordSpans.clear();
+            for (Api.Word w : words) {
+                if (ssb.length() > 0) ssb.append(' ');
+                int start = ssb.length();
+                if (tajweed && w.tajweed != null && !w.tajweed.isEmpty())
+                    Tajweed.append(ssb, w.tajweed);
+                else ssb.append(w.text);
+                renderedWordSpans.put(w.position,
+                        new int[]{start, ssb.length()});
             }
+            ssb.append("  \ufd3f").append(String.valueOf(ayah)).append("\ufd3e");
+            // Pristine base (highlight never applied to it);
+            // each view displays Android's COPY of it, captured
+            // back from getText() — that copy is the only object
+            // whose spans are visible (v1.10.31 root cause).
+            renderedBaseSsb = ssb;
+            renderedForView = trackText;
+            renderedSurah = trackSurah;
+            renderedAyah = ayah;
+            renderedTajweed = tajweed;
+            highlightSpans = null;
+            highlightSpansFs = null;
+            renderedFsSsb = null;
+            if (trackScroll != null) trackScroll.scrollTo(0, 0);
         }
-        sb.append("  ﴿").append(ayah).append("﴾");
-        SpannableStringBuilder ssb = new SpannableStringBuilder(sb.toString());
-        if (hlStart >= 0 && hlEnd > hlStart) {
-            ssb.setSpan(new BackgroundColorSpan(Color.parseColor("#FFC400")),
-                    hlStart, hlEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-            ssb.setSpan(new ForegroundColorSpan(Color.parseColor("#171106")),
-                    hlStart, hlEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-            ssb.setSpan(new StyleSpan(Typeface.BOLD), hlStart, hlEnd,
-                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        // v1.10.32 (Ali: ayah changing is excellent, but the
+        // yellow tracking still never shows): mutating spans on
+        // the displayed copy + invalidate() did not paint on his
+        // device, and ayah-only timings left word=0 so nothing
+        // was ever lit. Now the gold highlight is BAKED into a
+        // fresh copy of the pristine base BEFORE setText (the
+        // same pattern the linked phone uses, which paints),
+        // a word inside the current ayah is ALWAYS lit (nearest
+        // at/before, else the first word), and the colour is a
+        // strong yellow #FFD600 with black bold text over the
+        // tajweed colours. Copying one ayah per word change is
+        // cheap; no tajweed re-parse, no setTextSize, no scroll
+        // animation, so the audio is not competed with.
+        int[] hl = wordPosition > 0
+                ? renderedWordSpans.get(wordPosition) : null;
+        if (hl == null) {
+            int bestPos = -1;
+            for (Integer posKey : renderedWordSpans.keySet())
+                if (wordPosition > 0 && posKey <= wordPosition
+                        && posKey > bestPos)
+                    bestPos = posKey;
+            if (bestPos < 0)
+                for (Integer posKey : renderedWordSpans.keySet())
+                    if (bestPos < 0 || posKey < bestPos) bestPos = posKey;
+            if (bestPos > 0) hl = renderedWordSpans.get(bestPos);
         }
-        trackText.setText(ssb);
+        if (hl != null && hl[1] > hl[0]) shownWordOffset = hl[0];
+        SpannableStringBuilder shown =
+                new SpannableStringBuilder(renderedBaseSsb);
+        if (hl != null && hl[1] > hl[0])
+            highlightSpans = applyGoldHighlight(shown, hl);
+        renderedSsb = shown;
+        trackText.setText(shown, TextView.BufferType.SPANNABLE);
         if (playerFsOverlay != null && playerFsText != null) {
             float fsp = words.size() <= 12 ? 46f : words.size() <= 30 ? 38f
                     : words.size() <= 65 ? 30f : 25f;
             if (phoneMode) fsp -= 12f;
-            playerFsText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, fsp);
-            playerFsText.setText(ssb);
+            if (ayahChanged || playerFsText.getTextSize()
+                    != fsp * getResources().getDisplayMetrics().scaledDensity)
+                playerFsText.setTextSize(
+                        android.util.TypedValue.COMPLEX_UNIT_SP, fsp);
+            SpannableStringBuilder shownFs =
+                    new SpannableStringBuilder(renderedBaseSsb);
+            if (hl != null && hl[1] > hl[0])
+                highlightSpansFs = applyGoldHighlight(shownFs, hl);
+            renderedFsSsb = shownFs;
+            playerFsText.setText(shownFs,
+                    TextView.BufferType.SPANNABLE);
             if (playerFsLabel != null) playerFsLabel.setText(
                     Lang.s("سورة ") + Lang.surahName(Math.max(1, trackSurah))
                     + Lang.s(" - الآية ") + ayah);
             if (playerFsTrans != null && translationText != null)
                 playerFsTrans.setText(translationText.getText());
         }
-        // Keep the illuminated word visible inside the fixed-height box.
-        if (trackScroll != null) {
-            trackScroll.post(new Runnable() {
-                @Override public void run() {
-                    try {
-                        if (shownWordOffset < 0 || trackText.getLayout() == null) {
-                            trackScroll.scrollTo(0, 0);
-                            return;
-                        }
-                        int line = trackText.getLayout().getLineForOffset(shownWordOffset);
-                        int top = trackText.getLayout().getLineTop(line) + trackText.getPaddingTop();
-                        int target = Math.max(0, top - Ui.dp(MainActivity.this, 52));
-                        if (Math.abs(trackScroll.getScrollY() - target) > Ui.dp(MainActivity.this, 30)) {
-                            trackScroll.smoothScrollTo(0, target);
-                        }
-                    } catch (Exception ignored) {}
-                }
-            });
+        trackText.invalidate();
+        if (playerFsOverlay != null && playerFsText != null)
+            playerFsText.invalidate();
+        // Keep the illuminated word visible: check the line only
+        // when the highlight actually moved, and jump (no smooth
+        // scroll animation competing with playback).
+        if (trackScroll != null && shownWordOffset >= 0
+                && trackText.getLayout() != null) {
+            try {
+                int line = trackText.getLayout()
+                        .getLineForOffset(shownWordOffset);
+                int top = trackText.getLayout().getLineTop(line)
+                        + trackText.getPaddingTop();
+                int target = Math.max(0, top - Ui.dp(this, 52));
+                if (Math.abs(trackScroll.getScrollY() - target)
+                        > Ui.dp(this, 30))
+                    trackScroll.scrollTo(0, target);
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -3274,6 +3898,85 @@ public class MainActivity extends Activity {
      *  highlight a guessed word as if it were exact (Ali: do not
      *  show confidently wrong tracking). Built only after audio
      *  is playing (duration known), never while fetching. */
+    // Juz' starts (surah, ayah), standard division.
+    private static final int[][] JUZ_STARTS = {
+        {1,1},{2,142},{2,253},{3,93},{4,24},{4,148},{5,82},{6,111},
+        {7,88},{8,41},{9,93},{11,6},{12,53},{15,1},{17,1},{18,75},
+        {21,1},{23,1},{25,21},{27,56},{29,46},{33,31},{36,28},
+        {39,32},{41,47},{46,1},{51,31},{58,1},{67,1},{78,1}};
+
+    /** Letter-length ayah estimate (shape only; pause-snapped
+     *  by the caller against the real file, v1.10.28). */
+    private List<Api.Timing> estimatedAyahTimings(List<Api.Word> words,
+            int surah, int dur) {
+        try {
+            java.util.Map<Integer, Long> ayahLen = new java.util.TreeMap<>();
+            long total = 0;
+            for (Api.Word w : words) {
+                long len = w.text.length() + 2;
+                Long cur = ayahLen.get(w.ayah);
+                ayahLen.put(w.ayah, (cur == null ? 0 : cur) + len);
+                total += len;
+            }
+            if (total <= 0 || dur <= 0) return null;
+            long basmalaLen = (surah != 1 && surah != 9) ? 24 : 0;
+            long acc = basmalaLen;
+            long grand = total + basmalaLen;
+            List<Api.Timing> out = new ArrayList<>();
+            for (java.util.Map.Entry<Integer, Long> e : ayahLen.entrySet()) {
+                Api.Timing t = new Api.Timing();
+                t.ayah = e.getKey(); t.word = 0;
+                t.startMs = dur * acc / grand;
+                acc += e.getValue();
+                t.endMs = dur * acc / grand;
+                out.add(t);
+            }
+            return out.isEmpty() ? null : out;
+        } catch (Throwable t) { return null; }
+    }
+
+    /** Word places inside known ayah boundaries, by letter
+     *  length (v1.10.28). Approximate inside the ayah, but the
+     *  ayah itself is the snapped/prior boundary, so the word
+     *  can never sit in a different ayah than displayed. */
+    private List<Api.Timing> synthesizeWordTimings(
+            List<Api.Timing> ayahTimings, List<Api.Word> words) {
+        try {
+            java.util.Map<Integer, List<Api.Word>> byAyah =
+                    new java.util.HashMap<>();
+            for (Api.Word w : words) {
+                List<Api.Word> l = byAyah.get(w.ayah);
+                if (l == null) { l = new ArrayList<>(); byAyah.put(w.ayah, l); }
+                l.add(w);
+            }
+            List<Api.Timing> out = new ArrayList<>();
+            for (Api.Timing at : ayahTimings) {
+                if (at.word != 0) continue;
+                List<Api.Word> ws = byAyah.get(at.ayah);
+                if (ws == null || ws.isEmpty()) { out.add(at); continue; }
+                long total = 0;
+                for (Api.Word w : ws) total += w.text.length() + 2;
+                long acc = 0;
+                long span = Math.max(1, at.endMs - at.startMs);
+                for (Api.Word w : ws) {
+                    Api.Timing t = new Api.Timing();
+                    t.ayah = at.ayah; t.word = w.position;
+                    t.startMs = at.startMs + span * acc / total;
+                    acc += w.text.length() + 2;
+                    t.endMs = at.startMs + span * acc / total;
+                    out.add(t);
+                }
+            }
+            java.util.Collections.sort(out,
+                    new java.util.Comparator<Api.Timing>() {
+                @Override public int compare(Api.Timing a, Api.Timing b) {
+                    return Long.compare(a.startMs, b.startMs);
+                }
+            });
+            return out.isEmpty() ? null : out;
+        } catch (Throwable t) { return null; }
+    }
+
     private void ensureEstimatedTimings() {
         try {
             if (trackTimings != null && !trackTimings.isEmpty()) return;
@@ -3289,22 +3992,128 @@ public class MainActivity extends Activity {
                 total += len;
             }
             if (total <= 0) return;
-            java.util.List<Api.Timing> out = new ArrayList<>();
-            long acc = 0;
-            for (java.util.Map.Entry<Integer, Long> e : ayahLen.entrySet()) {
-                Api.Timing t = new Api.Timing();
-                t.ayah = e.getKey(); t.word = 0;
-                t.startMs = dur * acc / total;
-                acc += e.getValue();
-                t.endMs = dur * acc / total;
-                out.add(t);
+            // v1.10.27: the basmala is heard before ayah 1 in
+            // every surah except Al-Fatiha (it IS ayah 1) and
+            // At-Tawba (none). Estimated tracking used to start
+            // ayah 1 at 0, so short surahs tracked a whole
+            // basmala early. Model it as a pseudo-ayah whose
+            // length scales with this recording's pace/style
+            // (muallim repeats and translated readings included).
+            long basmalaLen = (trackSurah != 1 && trackSurah != 9) ? 24 : 0;
+            // Ajza'-only reciter: the file is a whole juz'
+            // containing many surahs. Offset the chosen surah
+            // inside its juz' instead of spreading it over the
+            // whole file (that displayed completely wrong ayahs).
+            String playingUrl = Player.currentSourceUrl();
+            int juz = 0;
+            if (playingUrl != null) {
+                java.util.regex.Matcher hm = java.util.regex.Pattern
+                        .compile("hisb-(\\d+)-et-(\\d+)")
+                        .matcher(playingUrl);
+                if (hm.find()) juz = (Integer.parseInt(hm.group(1)) + 1) / 2;
             }
-            trackTimings = out;
-            trackWordLevel = false;
+            java.util.List<Api.Timing> out = new ArrayList<>();
+            if (juz >= 1 && juz <= 30) {
+                int startSurah = JUZ_STARTS[juz - 1][0];
+                int startAyah = JUZ_STARTS[juz - 1][1];
+                int endSurah = juz < 30 ? JUZ_STARTS[juz][0] : 114;
+                int endAyah = juz < 30 ? JUZ_STARTS[juz][1] - 1
+                        : Data.AYAH_COUNTS[113];
+                if (endAyah < 1) { endSurah--; endAyah = Data.AYAH_COUNTS[endSurah - 1]; }
+                // Length units: chosen surah by its real ayah
+                // lengths, other surahs by ayah count x average.
+                long before = 0, segment = 0, juzTotal = 0;
+                for (int sn = startSurah; sn <= endSurah; sn++) {
+                    int a1 = sn == startSurah ? startAyah : 1;
+                    int a2 = sn == endSurah ? endAyah
+                            : Data.AYAH_COUNTS[sn - 1];
+                    if (a2 < a1) continue;
+                    long units;
+                    if (sn == trackSurah) {
+                        units = basmalaLen;
+                        for (int a = a1; a <= a2; a++) {
+                            Long l = ayahLen.get(a);
+                            units += l == null ? 53 : l;
+                        }
+                        segment = units;
+                    } else {
+                        units = (long) (a2 - a1 + 1) * 53L
+                                + (sn != 1 && sn != 9 ? 24 : 0);
+                    }
+                    if (sn < trackSurah) before += units;
+                    juzTotal += units;
+                }
+                if (segment > 0 && juzTotal > 0) {
+                    long acc = before + basmalaLen;
+                    int a1 = trackSurah == startSurah ? startAyah : 1;
+                    int a2 = trackSurah == endSurah ? endAyah
+                            : Data.AYAH_COUNTS[trackSurah - 1];
+                    for (int a = a1; a <= a2; a++) {
+                        Long l = ayahLen.get(a);
+                        long len = l == null ? 53 : l;
+                        Api.Timing t = new Api.Timing();
+                        t.ayah = a; t.word = 0;
+                        t.startMs = dur * acc / juzTotal;
+                        acc += len;
+                        t.endMs = dur * acc / juzTotal;
+                        out.add(t);
+                    }
+                    diagTracking("estimated ajza timings juz=" + juz
+                            + " surah=" + trackSurah + " ayahs=" + out.size());
+                }
+            }
+            if (out.isEmpty()) {
+                long acc = basmalaLen;
+                long grand = total + basmalaLen;
+                for (java.util.Map.Entry<Integer, Long> e : ayahLen.entrySet()) {
+                    Api.Timing t = new Api.Timing();
+                    t.ayah = e.getKey(); t.word = 0;
+                    t.startMs = dur * acc / grand;
+                    acc += e.getValue();
+                    t.endMs = dur * acc / grand;
+                    out.add(t);
+                }
+            }
+            // v1.10.32: estimated ayah-only timings left word=0
+            // and no yellow ever showed; place words inside
+            // their estimated ayahs (approximate, as labelled).
+            List<Api.Timing> wt = synthesizeWordTimings(out, trackWords);
+            if (wt != null && !wt.isEmpty()) {
+                trackTimings = wt;
+                trackWordLevel = true;
+            } else {
+                trackTimings = out;
+                trackWordLevel = false;
+            }
             lastTrackIndex = -2;
-            diagTracking("estimated ayah-only timings built, ayahs="
+            diagTracking("estimated timings built, ayahs="
                     + out.size() + " durationMs=" + dur);
         } catch (Throwable ignored) {}
+    }
+
+    /** Word to light inside an ayah-only timing segment, by
+     *  letter length over the segment's progress (v1.10.32:
+     *  ayah-only/estimated timings used to leave word=0, so the
+     *  yellow highlight never appeared at all). */
+    private int wordInsideAyah(Api.Timing t, int pos) {
+        try {
+            if (t.word > 0) return t.word;
+            List<Api.Word> ws = trackWordsByAyah != null
+                    ? trackWordsByAyah.get(t.ayah) : null;
+            if (ws == null || ws.isEmpty()) return 1;
+            long span = Math.max(1, t.endMs - t.startMs);
+            double frac = (pos - t.startMs) / (double) span;
+            if (frac < 0) frac = 0;
+            if (frac > 0.999) frac = 0.999;
+            long total = 0;
+            for (Api.Word w : ws) total += w.text.length() + 2;
+            long target = (long) (total * frac), acc = 0;
+            for (Api.Word w : ws) {
+                acc += w.text.length() + 2;
+                if (target < acc) return w.position;
+            }
+            return ws.get(ws.size() - 1).position;
+        } catch (Throwable ignored) { return 1; }
     }
 
     private void updateHighlight() {
@@ -3327,21 +4136,26 @@ public class MainActivity extends Activity {
             }
             int pos = Player.position();
             int idx = Api.timingIndexAt(trackTimings, pos);
-            if (idx == lastTrackIndex && shownAyah > 0) return;
-            lastTrackIndex = idx;
             if (idx < 0) { // before first timed ayah (intro/basmala): show first ayah
-                renderCurrentAyah(firstTrackAyah(), 0);
+                if (lastTrackIndex != -1 || shownAyah != firstTrackAyah()) {
+                    lastTrackIndex = -1;
+                    renderCurrentAyah(firstTrackAyah(), 0);
+                }
                 return;
             }
             Api.Timing t = trackTimings.get(idx);
-            renderCurrentAyah(t.ayah, trackWordLevel ? t.word : 0);
+            int wantWord = wordInsideAyah(t, pos);
+            if (idx == lastTrackIndex && shownAyah == t.ayah
+                    && shownWord == wantWord) return;
+            lastTrackIndex = idx;
+            renderCurrentAyah(t.ayah, wantWord);
         } catch (Throwable ignored) {}
     }
 
     private String fmtTime(int ms) {
         if (ms < 0) ms = 0;
         int s = ms / 1000;
-        return (s / 60) + ":" + String.format("%02d", s % 60);
+        return (s / 60) + ":" + String.format(java.util.Locale.US, "%02d", s % 60);
     }
     /**
      * Faint top mini-player (v1.8): while recitation plays and the user
@@ -4362,11 +5176,13 @@ public class MainActivity extends Activity {
 
     private void screenSources() {
         content.addView(heading(Lang.s("المصادر")));
-        content.addView(body(Lang.s("يجمع التطبيق المحتوى في فهرس موحّد دون نسخ المواقع أو إعادة استضافة الصوتيات. قائمة القرّاء من السبيل وسورة قرآن، وتشغيل التلاوات منهما أولًا ثم MP3Quran مصدرًا إضافيًا لمن لا يعمل صوته منهما، وبيانات توقيتات التتبّع من MP3Quran، ونص الآيات وكلماتها وبحثها من Quran.com، والأذكار والأدعية من حصن المسلم. جميع الحقوق محفوظة لأصحابها، والروابط أدناه للمصادر المستخدمة فعلًا.")));
+        content.addView(body(Lang.s("يجمع التطبيق المحتوى في فهرس موحّد دون نسخ المواقع أو إعادة استضافة الصوتيات. قائمة القرّاء من السبيل وسورة قرآن، وMP3Quran هو مصدر التتبّع الأساسي: توقيتات الآيات والكلمات منه، ويُشغَّل ملفه نفسه أولًا عند وجود توقيتات له حتى يطابق التتبّع المسموع، والسبيل وسورة قرآن بديلان للصوت والتتبّع لمن لا توقيتات له عند MP3Quran، ونص الآيات وكلماتها وبحثها من Quran.com، والأذكار والأدعية من حصن المسلم. جميع الحقوق محفوظة لأصحابها، والروابط أدناه للمصادر المستخدمة فعلًا.")
+                + " " + Lang.s("الألوان من مصحف التجويد في Quran.com، وتظهر في القراءة والمشغّل والتتبّع، وتحديد الكلمة الذهبي يبقى مميزًا فوقها.")));
         String[][] sources = {
             {Lang.s("السبيل - Assabile (585 قارئًا)"), "https://ar.assabile.com/quran"},
             {Lang.s("سورة قرآن - SurahQuran (جميع القراء)"), "https://surahquran.com/qura.html"},
-            {Lang.s("MP3Quran - مصدر صوت إضافي وبيانات توقيتات التتبّع"), "https://mp3quran.net/"},
+            {Lang.s("MP3Quran - مصدر التتبّع الأساسي (توقيتات الآيات والكلمات وصوتها)"), "https://mp3quran.net/"},
+            {Lang.s("quran-word-align - توقيتات كلمات دقيقة لملفات بعينها (CC BY 4.0)"), "https://github.com/voltarostudio/quran-word-align"},
             {Lang.s("eQuran - الاستماع إلى القرآن"), Guard.s("Mqhds01Q/t5JFUyOQButMM/jVbpdDu+JSBlF")},
             {Lang.s("Quran.com - القراءة والدراسة"), Guard.s("Mqhds01Q/t5dEUudT1vgMsfjWKE=")},
             {Lang.s("قرآننا - OurQuraan"), Guard.s("Mqhds01Q/t5DEUuNVAfiPMTiWrxDVQ==")},
@@ -4387,7 +5203,7 @@ public class MainActivity extends Activity {
         content.addView(muted(Lang.s("أذان الحرم المكي: تسجيل «Adhan, Great Mosque of Mecca - Jan 21, 2013» بصوت Seyfula Islam من ويكيميديا كومنز، برخصة المشاع الإبداعي CC BY 3.0، استُخرج الصوت من الفيديو وقُصّت أول 8 ثوانٍ ووُحّد مستوى الصوت. المصدر: ")
                 + "https://commons.wikimedia.org/wiki/File:Adhan,_Great_Mosque_of_Mecca_-_Jan_21,_2013.webm"
                 + " - https://creativecommons.org/licenses/by/3.0/"));
-        content.addView(muted(Lang.s("تشغيل القرآن: السبيل أولًا بروابطه الصوتية المباشرة، فإن تعذّر انتقل المشغّل تلقائيًا إلى رابط سورة قرآن لنفس القارئ والسورة، فإن تعذّر أيضًا انتقل إلى MP3Quran مصدرًا إضافيًا لنفس القارئ والسورة. قائمة القرّاء مدمجة من السبيل وسورة قرآن دون تكرار، وبيانات توقيتات الآيات والكلمات للتتبّع من MP3Quran. تنبيه: روابط سورة قرآن الصوتية تحوّل إلى خوادم خارجية عند التشغيل، فهي ليست استضافة مباشرة خاصة بالموقع. جميع حقوق التلاوات والتوقيتات محفوظة لأصحابها ومصادرها.")));
+        content.addView(muted(Lang.s("تشغيل القرآن والتتبّع: MP3Quran مصدر التتبّع الأساسي، فعند وجود توقيتات آيات وكلمات عنده لنفس القارئ والرواية والأسلوب يُشغَّل ملفه نفسه أولًا وتتبّعه هو الأساسي، فإن تعذّر انتقل المشغّل إلى السبيل ثم سورة قرآن لنفس القارئ والسورة، وتتبّع السبيل أو التقديري لمن لا توقيتات له عند MP3Quran. قائمة القرّاء مدمجة من السبيل وسورة قرآن دون تكرار. تنبيه: روابط سورة قرآن الصوتية تحوّل إلى خوادم خارجية عند التشغيل، فهي ليست استضافة مباشرة خاصة بالموقع. جميع حقوق التلاوات والتوقيتات محفوظة لأصحابها ومصادرها.")));
         content.addView(muted(Lang.s("إذا لم يوجد متصفح في الرسيفر، افتح الرابط من هاتفك أو حاسوبك.")));
     }
     private void openUrl(String url) {
@@ -4614,8 +5430,13 @@ public class MainActivity extends Activity {
                 @Override public void onClient(final String ip) {
                     ui.post(new Runnable() {
                         @Override public void run() {
-                            if (remoteStatusView != null && "phone".equals(currentScreen))
-                                remoteStatusView.setText(Lang.s("الحالة: متصل هاتف (") + ip + Lang.s(") — يمكنك الآن التحكم والمزامنة من الهاتف، والخادم يبقى يعمل حتى توقفه أو تخرج من التطبيق أو تمر ساعتان دون استخدام."));
+                            if (remoteStatusView != null && "phone".equals(currentScreen)
+                                    && remoteServer != null)
+                                remoteStatusView.setText(Lang.s("الحالة: جوالات مرتبطة: ")
+                                        + remoteServer.clientCount()
+                                        + Lang.s(" — التحكم عند أول جوال مرتبط (")
+                                        + remoteServer.controllerIp()
+                                        + Lang.s(") والباقي يتابعون التلاوة والتتبّع فقط، وينتقل التحكم لمن بعده إن انفصل."));
                         }
                     });
                 }
@@ -4719,7 +5540,8 @@ public class MainActivity extends Activity {
                     int idx = Api.timingIndexAt(trackTimings, Player.position());
                     if (idx >= 0) {
                         ayah = trackTimings.get(idx).ayah;
-                        if (trackWordLevel) word = trackTimings.get(idx).word;
+                        word = wordInsideAyah(trackTimings.get(idx),
+                                Player.position());
                     }
                 }
                 StringBuilder words = new StringBuilder();
@@ -4727,7 +5549,8 @@ public class MainActivity extends Activity {
                 for (Api.Word w : trackWords) {
                     if (w.ayah != ayah) continue;
                     if (words.length() > 0) { words.append('\u0001'); positions.append(','); }
-                    words.append(w.text);
+                    words.append(w.tajweed != null && !w.tajweed.isEmpty()
+                            ? w.tajweed : w.text);
                     positions.append(w.position);
                 }
                 if (words.length() == 0) ayah = 0;
@@ -4902,9 +5725,12 @@ public class MainActivity extends Activity {
                     + "\u2066" + server.localIp() + "\u2069" + Lang.s(" ورمز PIN أعلاه."));
             addr.setGravity(Gravity.CENTER);
             rc.addView(addr);
-            remoteStatusView = muted(server.lastClientIp().isEmpty()
+            remoteStatusView = muted(server.clientCount() == 0
                     ? Lang.s("الحالة: بانتظار اقتران الهاتف — عنوان الرسيفر على الشبكة: ") + "\u2066" + server.localIp() + "\u2069"
-                    : Lang.s("الحالة: متصل هاتف (") + server.lastClientIp() + ")");
+                    : Lang.s("الحالة: جوالات مرتبطة: ") + server.clientCount()
+                            + Lang.s(" — التحكم عند أول جوال مرتبط (")
+                            + server.controllerIp()
+                            + Lang.s(") والباقي يتابعون التلاوة والتتبّع فقط، وينتقل التحكم لمن بعده إن انفصل."));
             remoteStatusView.setGravity(Gravity.CENTER);
             rc.addView(remoteStatusView);
         } else if (starting) {
@@ -4994,9 +5820,13 @@ public class MainActivity extends Activity {
                     new Thread(new Runnable() {
                         @Override public void run() {
                             try {
-                                String tk = LinkClient.pair(ipIn, pinIn);
+                                String tk = LinkClient.pair(ipIn, pinIn,
+                                        Prefs.linkClientId(MainActivity.this));
                                 Prefs.setLink(MainActivity.this, ipIn, tk);
-                                final String result = doLinkSync(ipIn, tk);
+                                linkRole = LinkClient.pairRole();
+                                final String result = "viewer".equals(linkRole)
+                                        ? Lang.s("أنت تتابع فقط؛ التحكم عند أول جوال مرتبط وينتقل إليك إن انفصل")
+                                        : doLinkSync(ipIn, tk);
                                 ui.post(new Runnable() {
                                     @Override public void run() {
                                         toast(Lang.s("تم الاقتران بالشاشة"));
@@ -5021,6 +5851,8 @@ public class MainActivity extends Activity {
         }
         linkStatusView = body(Lang.s("مرتبط بالشاشة على العنوان: ") + ip);
         content.addView(linkStatusView);
+        linkRoleView = body(Lang.s("يمكن ارتباط أكثر من جوال بنفس الشاشة للمتابعة معًا؛ التحكم عند أول جوال مرتبط، والباقي يتابعون التلاوة والتتبّع فقط، وينتقل التحكم لمن بعده إن انفصل."));
+        content.addView(linkRoleView);
         content.addView(heading(Lang.s("الآن على الشاشة")));
         linkNowView = body(Lang.s("جارٍ جلب حالة الشاشة..."));
         content.addView(linkNowView);
@@ -5033,6 +5865,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 4)));
         LinearLayout ctl = Ui.row(this);
         Button back10 = Ui.button(this, Lang.s("ترجيع 10 ثوانٍ"), 13);
+        linkBackBtn = back10;
         back10.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { sendLinkCommand("seekback"); }
         });
@@ -5041,6 +5874,7 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { sendLinkCommand("playpause"); }
         });
         Button fwd10 = Ui.button(this, Lang.s("تقديم 10 ثوانٍ"), 13);
+        linkFwdBtn = fwd10;
         fwd10.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { sendLinkCommand("seekfwd"); }
         });
@@ -5056,6 +5890,7 @@ public class MainActivity extends Activity {
         content.addView(muted(Lang.s("اختر قارئًا وسورة وسيتم تشغيلها على الشاشة فورًا.")));
         Button chooseBtn = Ui.button(this,
                 Lang.s("اختر القارئ والسورة للتشغيل على الشاشة"), 14);
+        linkChooseBtn = chooseBtn;
         chooseBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { show("linkReciters", true); }
         });
@@ -5066,6 +5901,7 @@ public class MainActivity extends Activity {
         linkSyncView = muted("");
         content.addView(linkSyncView);
         Button syncBtn = Ui.button(this, Lang.s("مزامنة الآن"), 14);
+        linkSyncBtn = syncBtn;
         syncBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { runLinkSync(true); }
         });
@@ -5213,11 +6049,17 @@ public class MainActivity extends Activity {
             show("link", false);
             return;
         }
+        if ("viewer".equals(linkRole)) {
+            toast(Lang.s("أنت تتابع فقط؛ التحكم عند أول جوال مرتبط وينتقل إليك إن انفصل"));
+            show("link", false);
+            return;
+        }
         toast(Lang.s("جارٍ إرسال الاختيار إلى الشاشة..."));
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    LinkClient.command(ip, token, "play", r.code + "|" + surah);
+                    LinkClient.command(ip, token, "play", r.code + "|" + surah,
+                            Prefs.linkClientId(MainActivity.this));
                     ui.post(new Runnable() {
                         @Override public void run() {
                             toast(Lang.s("تم إرسال الاختيار إلى الشاشة") + ": "
@@ -5238,6 +6080,8 @@ public class MainActivity extends Activity {
     }
 
     private String linkErrorText(LinkClient.LinkException e) {
+        if (e.getMessage() != null && e.getMessage().contains("viewer"))
+            return Lang.s("أنت تتابع فقط؛ التحكم عند أول جوال مرتبط وينتقل إليك إن انفصل");
         if (e.status == 403) return Lang.s("رفضت الشاشة الاقتران: تأكد من رمز PIN، أو أعد الاقتران إذا أُوقف الربط من الشاشة.");
         if (e.status == 429) return Lang.s("محاولات كثيرة خاطئة؛ انتظر دقيقة ثم حاول مجددًا.");
         return Lang.s("تعذّر الوصول للشاشة؛ تأكد أن الهاتف والرسيفر على نفس الواي فاي وأن الربط مفعّل على الشاشة وأن عنوان IP صحيح.");
@@ -5246,7 +6090,8 @@ public class MainActivity extends Activity {
     /** Sync now (blocking; call off the UI thread). Returns Arabic result. */
     private String doLinkSync(String ip, String token) throws LinkClient.LinkException {
         SyncData.Payload mine = Prefs.syncPayload(this);
-        String mergedText = LinkClient.sync(ip, token, SyncData.encode(mine));
+        String mergedText = LinkClient.sync(ip, token, SyncData.encode(mine),
+                Prefs.linkClientId(this));
         SyncData.Payload merged = SyncData.decode(mergedText);
         Prefs.applySyncPayload(this, merged);
         int resumeCount = 0;
@@ -5262,6 +6107,11 @@ public class MainActivity extends Activity {
         final String ip = Prefs.linkIp(this);
         final String token = Prefs.linkToken(this);
         if (token.isEmpty()) return;
+        if ("viewer".equals(linkRole)) {
+            if (linkSyncView != null) linkSyncView.setText(
+                    Lang.s("أنت تتابع فقط؛ التحكم عند أول جوال مرتبط وينتقل إليك إن انفصل"));
+            return;
+        }
         if (linkSyncView != null) linkSyncView.setText(Lang.s("جارٍ المزامنة مع الشاشة..."));
         new Thread(new Runnable() {
             @Override public void run() {
@@ -5292,10 +6142,15 @@ public class MainActivity extends Activity {
         final String ip = Prefs.linkIp(this);
         final String token = Prefs.linkToken(this);
         if (token.isEmpty()) return;
+        if ("viewer".equals(linkRole)) {
+            toast(Lang.s("أنت تتابع فقط؛ التحكم عند أول جوال مرتبط وينتقل إليك إن انفصل"));
+            return;
+        }
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    LinkClient.command(ip, token, action);
+                    LinkClient.command(ip, token, action, "",
+                            Prefs.linkClientId(MainActivity.this));
                     pollLinkStateOnce();
                 } catch (final LinkClient.LinkException e) {
                     ui.post(new Runnable() {
@@ -5338,7 +6193,8 @@ public class MainActivity extends Activity {
             String ip = Prefs.linkIp(this);
             String token = Prefs.linkToken(this);
             if (token.isEmpty()) return;
-            final String state = LinkClient.state(ip, token);
+            final String state = LinkClient.state(ip, token,
+                    Prefs.linkClientId(this));
             ui.post(new Runnable() {
                 @Override public void run() { renderLinkState(state); }
             });
@@ -5361,6 +6217,31 @@ public class MainActivity extends Activity {
         for (String line : state.split("\n")) {
             int eq = line.indexOf('=');
             if (eq > 0) m.put(line.substring(0, eq), line.substring(eq + 1));
+        }
+        // Multi-phone role (v1.10.27): update banner + controls.
+        String role = m.get("role");
+        if (role != null && !role.isEmpty()) {
+            boolean becameController = "controller".equals(role)
+                    && "viewer".equals(linkRole);
+            linkRole = role;
+            boolean viewer = "viewer".equals(role);
+            if (linkRoleView != null) {
+                int clients = parseIntSafe(m.get("clients"));
+                linkRoleView.setText(viewer
+                        ? Lang.s("أنت تتابع فقط؛ التحكم عند أول جوال مرتبط وينتقل إليك إن انفصل")
+                                + (clients > 1 ? " (" + clients + ")" : "")
+                        : Lang.s("أنت المتحكم بالشاشة الآن")
+                                + (clients > 1
+                                        ? Lang.s(" — وهناك جوالات أخرى تتابع معك") + " (" + clients + ")"
+                                        : ""));
+            }
+            if (linkPlayBtn != null) linkPlayBtn.setEnabled(!viewer);
+            if (linkBackBtn != null) linkBackBtn.setEnabled(!viewer);
+            if (linkFwdBtn != null) linkFwdBtn.setEnabled(!viewer);
+            if (linkChooseBtn != null) linkChooseBtn.setEnabled(!viewer);
+            if (linkSyncBtn != null) linkSyncBtn.setEnabled(!viewer);
+            if (becameController)
+                toast(Lang.s("أنت المتحكم بالشاشة الآن"));
         }
         boolean playing = "1".equals(m.get("playing"));
         boolean preparing = "1".equals(m.get("preparing"));
@@ -5389,23 +6270,24 @@ public class MainActivity extends Activity {
                 String[] words = wordsRaw.split("\u0001", -1);
                 String[] positions = m.get("positions") == null
                         ? new String[0] : m.get("positions").split(",", -1);
-                StringBuilder sb = new StringBuilder();
+                SpannableStringBuilder ssb = new SpannableStringBuilder();
                 int hlStart = -1, hlEnd = -1;
+                boolean tajweed = Prefs.tajweedOn(this);
                 for (int i = 0; i < words.length; i++) {
-                    if (sb.length() > 0) sb.append(' ');
-                    int start = sb.length();
-                    sb.append(words[i]);
+                    if (ssb.length() > 0) ssb.append(' ');
+                    int start = ssb.length();
+                    if (tajweed) Tajweed.append(ssb, words[i]);
+                    else ssb.append(Tajweed.plain(words[i]));
                     if (word > 0 && i < positions.length
                             && parseIntSafe(positions[i]) == word) {
-                        hlStart = start; hlEnd = sb.length();
+                        hlStart = start; hlEnd = ssb.length();
                     }
                 }
-                sb.append("  ﴿").append(ayah).append("﴾");
-                SpannableStringBuilder ssb = new SpannableStringBuilder(sb.toString());
+                ssb.append("  ﴿").append(String.valueOf(ayah)).append("﴾");
                 if (hlStart >= 0 && hlEnd > hlStart) {
-                    ssb.setSpan(new BackgroundColorSpan(Color.parseColor("#FFC400")),
+                    ssb.setSpan(new BackgroundColorSpan(Color.parseColor("#FFD600")),
                             hlStart, hlEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    ssb.setSpan(new ForegroundColorSpan(Color.parseColor("#171106")),
+                    ssb.setSpan(new ForegroundColorSpan(Color.parseColor("#000000")),
                             hlStart, hlEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                     ssb.setSpan(new StyleSpan(Typeface.BOLD), hlStart, hlEnd,
                             Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -5483,12 +6365,9 @@ public class MainActivity extends Activity {
         sadaqah.setGravity(Gravity.CENTER);
         content.addView(sadaqah);
         content.addView(body(GateMonitor.summaryArabic(this)));
-        // v1.10.13: last recorded error / unexpected close.
-        content.addView(heading(Lang.s("آخر خطأ مسجل")));
-        String lastErr = CrashLog.last(this);
-        content.addView(body(lastErr.isEmpty()
-                ? Lang.s("لا يوجد خطأ مسجل.")
-                : lastErr));
+        // v1.10.27 (Ali): «آخر خطأ مسجل» removed from Settings /
+        // app info — it annoyed him. Silent internal logging
+        // (CrashLog) stays for later diagnosis if ever needed.
         content.addView(muted(Lang.s("التطبيق متاح للجميع ويعمل على جميع الأجهزة دون حصر على جهاز معين.")));
         if (phoneMode) {
             Button linkBtn = Ui.button(this, Lang.s("الربط بالشاشة (تتبّع ومزامنة)"), 13);
@@ -5622,6 +6501,7 @@ public class MainActivity extends Activity {
         }
 
         content.addView(heading(Lang.s("النوافذ المنبثقة والتنبيهات")));
+        content.addView(muted(Lang.s("النوافذ المنبثقة لا تظهر فوق التطبيق أثناء فتحه حتى لا تؤثر على القراءة والتتبّع، وتظهر فقط والتطبيق مغلق أو في الخلفية فوق غيره، بمواعيدها وخياراتها كما هي.")));
         final String[] tickerSpeedLabels = {Lang.s("بطيئة"), Lang.s("متوسطة"), Lang.s("سريعة")};
         final Button tickerSpeedBtn = Ui.button(this,
                 Lang.s("سرعة شريط الأخبار المنبثق: ") + tickerSpeedLabels[Prefs.tickerSpeedMode(this)], 13);
@@ -5642,6 +6522,40 @@ public class MainActivity extends Activity {
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         content.addView(toggleButton(Lang.s("ملء الشاشة لتتبّع الآية"), Prefs.playerFullscreenOn(this), "player_fullscreen_on"),
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        // v1.10.27 (Ali): tajweed-coloured Qur'an text, saved
+        // toggle + short colour legend.
+        content.addView(toggleButton(
+                Lang.s("تلوين أحكام التجويد في نص القرآن"),
+                Prefs.tajweedOn(this), "tajweed_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                        Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        {
+            android.text.SpannableStringBuilder legend =
+                    new android.text.SpannableStringBuilder();
+            String[][] items = {
+                {"ghunnah", Lang.s("غنة")},
+                {"ikhafa", Lang.s("إخفاء")},
+                {"iqlab", Lang.s("إقلاب")},
+                {"idgham_ghunnah", Lang.s("إدغام")},
+                {"qalaqah", Lang.s("قلقلة")},
+                {"madda_normal", Lang.s("مد")},
+                {"ham_wasl", Lang.s("همزة وصل/لام شمسية")},
+            };
+            legend.append(Lang.s("دليل ألوان التجويد: "));
+            for (int i = 0; i < items.length; i++) {
+                if (i > 0) legend.append("  •  ");
+                int st = legend.length();
+                legend.append("■ ").append(items[i][1]);
+                legend.setSpan(new android.text.style.ForegroundColorSpan(
+                        Tajweed.colorFor(items[i][0])), st, legend.length(),
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            legend.append("\n").append(Lang.s(
+                    "الألوان من مصحف التجويد في Quran.com، وتظهر في القراءة والمشغّل والتتبّع، وتحديد الكلمة الذهبي يبقى مميزًا فوقها."));
+            TextView legendView = muted("");
+            legendView.setText(legend);
+            content.addView(legendView);
+        }
         // v1.10.25 test (Ali): voice-recognition tracking. Mic
         // permission is requested only here, when enabling it.
         final Button voiceTrackBtn = Ui.button(this,

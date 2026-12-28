@@ -73,3 +73,28 @@ offers its Makkah adhan recording (Ali Ahmad Mala) only under paid
 licensing on request, and the Haramain presidency site offers no
 downloadable adhan file. The CC BY 3.0 Commons recording above is
 therefore used, with attribution in the app's Sources screen.
+
+## Exact-file word timings (v1.10.28)
+
+Word timings for 139 recitations come from the quran-word-align
+dataset v3.8 by voltarostudio (forced alignment of the exact
+mp3quran.net files), fetched at runtime from its Hugging Face
+mirror; the bundled reciter catalog
+(`app/src/main/assets/exact_timings_reciters.tsv`) is derived
+from its `reciters.csv`.
+
+Licensed under Creative Commons Attribution 4.0 (CC BY 4.0):
+https://creativecommons.org/licenses/by/4.0/
+Attribution: voltarostudio, quran-word-align /
+quran-word-timings-mp3quran dataset.
+https://github.com/voltarostudio/quran-word-align
+
+## MP3Quran primary tracking (v1.10.33)
+
+MP3Quran (https://mp3quran.net/) is the primary tracking
+source: ayah/word timings are fetched at runtime from its
+catalogue API, and its own audio file is streamed/downloaded
+first when timings exist for the chosen reciter, riwayah and
+style. Nothing is rehosted; all rights belong to MP3Quran and
+the reciters. Attribution is in the app's Sources screen in
+Arabic, English and French.

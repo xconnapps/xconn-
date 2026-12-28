@@ -78,6 +78,18 @@ public class ReminderReceiver extends BroadcastReceiver {
 
     private void show(Context ctx, String type, String title, String body, String action, int openItem,
                       String audioUrl, String ttsText, String soundKind) {
+        // v1.10.27 (Ali): no popup strip/notification over the app
+        // while it is open — it disturbs reading and tracking.
+        // Popups appear only when the app is closed or in the
+        // background over other apps; options and times unchanged.
+        // The adhan / approaching-prayer voice still sounds.
+        if (MainActivity.appForeground) {
+            if (soundKind != null) {
+                try { PopupAudio.playPrayer(ctx, soundKind, ttsText); }
+                catch (Throwable ignored) {}
+            }
+            return;
+        }
         boolean shown = false;
         boolean canOverlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx);
         // v1.10.13 root fix (Ali: duas never appeared in the popup):

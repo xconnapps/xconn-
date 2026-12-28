@@ -25,26 +25,67 @@ public final class LinkClient {
 
     /** Exchange the PIN shown on the TV for the pairing token. */
     public static String pair(String ip, String pin) throws LinkException {
+        return pair(ip, pin, "");
+    }
+    /** Pair with this phone's persistent client id (multi-phone
+     *  link); the reply's first line is the token, later lines
+     *  carry role/clients/position for the caller to read via
+     *  {@link #pairRole}. */
+    public static String pair(String ip, String pin, String clientId)
+            throws LinkException {
         String body = post(ip, "/api/pair",
-                "pin=" + SyncData.enc(RemoteServer.normalizeDigits(pin)));
-        String token = body.trim();
+                "pin=" + SyncData.enc(RemoteServer.normalizeDigits(pin))
+                        + "&c=" + SyncData.enc(clientId == null ? "" : clientId));
+        String token = body.trim().split("\n")[0].trim();
+        lastPairBody = body;
         if (token.isEmpty()) throw new LinkException(0, "empty token");
         return token;
+    }
+    private static volatile String lastPairBody = "";
+    public static String pairRole() {
+        for (String line : lastPairBody.split("\n"))
+            if (line.startsWith("role=")) return line.substring(5).trim();
+        return "";
     }
 
     /** Current playback state payload from the TV (key=value lines). */
     public static String state(String ip, String token) throws LinkException {
-        return get(ip, "/api/state?k=" + SyncData.enc(token));
+        return state(ip, token, "");
+    }
+    public static String state(String ip, String token, String clientId)
+            throws LinkException {
+        return get(ip, "/api/state?k=" + SyncData.enc(token)
+                + "&c=" + SyncData.enc(clientId == null ? "" : clientId));
+    }
+    /** Explicit disconnect so control passes to the next phone. */
+    public static void leave(String ip, String token, String clientId) {
+        try {
+            post(ip, "/api/leave", "k=" + SyncData.enc(token)
+                    + "&c=" + SyncData.enc(clientId == null ? "" : clientId));
+        } catch (Throwable ignored) {}
     }
 
     /** Send the phone sync payload, receive the merged payload. */
     public static String sync(String ip, String token, String payload) throws LinkException {
+        return sync(ip, token, payload, "");
+    }
+    public static String sync(String ip, String token, String payload,
+            String clientId) throws LinkException {
         return post(ip, "/api/sync",
-                "k=" + SyncData.enc(token) + "&data=" + SyncData.enc(payload));
+                "k=" + SyncData.enc(token)
+                        + "&c=" + SyncData.enc(clientId == null ? "" : clientId)
+                        + "&data=" + SyncData.enc(payload));
     }
 
     public static void command(String ip, String token, String action) throws LinkException {
-        command(ip, token, action, "");
+        command(ip, token, action, "", "");
+    }
+    public static void command(String ip, String token, String action,
+            String arg, String clientId) throws LinkException {
+        post(ip, "/cmd", "k=" + SyncData.enc(token)
+                + "&c=" + SyncData.enc(clientId == null ? "" : clientId)
+                + "&a=" + SyncData.enc(action)
+                + "&q=" + SyncData.enc(arg == null ? "" : arg));
     }
 
     /** Command with an argument (e.g. play: recitation code|surah).

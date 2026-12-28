@@ -34,6 +34,16 @@ import java.util.Map;
  * Credentials can be persisted by the app so a paired phone keeps
  * working across server restarts until an explicit stop clears them.
  *
+ * v1.10.27 (Ali): more than one phone may link to one screen so
+ * several people can follow the recitation/tracking at once.
+ * The FIRST actively connected phone controls; later phones are
+ * viewers (state/tracking only, no commands, no sync merge).
+ * When the controller disconnects (explicit leave) or goes
+ * silent, control passes to the next connected phone in order.
+ * A phone identifies itself with a persistent client id ("c");
+ * legacy clients without one are identified by LAN IP, and the
+ * browser control page uses a per-page id with a heartbeat.
+ *
  * Pure Java (no Android imports) so the logic can be unit-tested on a PC.
  */
 public final class RemoteServer {
@@ -70,6 +80,16 @@ public final class RemoteServer {
     private volatile long lastActivityMs = 0;
     private volatile String lastClientIp = "";
     private int pinFailures = 0;
+    // Multi-phone registry: client id -> presence, in join order.
+    private static final long CLIENT_ACTIVE_MS = 20000L;
+    private static final int MAX_CLIENTS = 16;
+    private static final class Client {
+        String id, ip;
+        long joinedSeq, lastSeenMs;
+    }
+    private final java.util.LinkedHashMap<String, Client> clients =
+            new java.util.LinkedHashMap<>();
+    private long clientSeq = 0;
     private final java.util.concurrent.Semaphore clientSlots =
             new java.util.concurrent.Semaphore(8);
     private long pinLockedUntilMs = 0;
@@ -137,6 +157,7 @@ public final class RemoteServer {
      *  Never blocks the caller (safe on the UI thread). */
     public void stop(boolean clearCredentials) {
         running = false;
+        synchronized (this) { clients.clear(); }
         if (clearCredentials) { token = ""; pin = ""; }
         ServerSocket s = socket;
         socket = null;
@@ -168,7 +189,7 @@ public final class RemoteServer {
         byte[] b = new byte[12];
         random.nextBytes(b);
         StringBuilder sb = new StringBuilder();
-        for (byte v : b) sb.append(String.format("%02x", v & 0xff));
+        for (byte v : b) sb.append(String.format(java.util.Locale.US, "%02x", v & 0xff));
         return sb.toString();
     }
 
@@ -193,6 +214,64 @@ public final class RemoteServer {
             }
         } catch (Throwable ignored) {}
         return fallback.isEmpty() ? "127.0.0.1" : fallback;
+    }
+
+    /** Register/refresh a client; returns its role, or "" if full. */
+    private synchronized String touchClient(String id, String ip) {
+        long now = System.currentTimeMillis();
+        pruneClients(now);
+        String cid = (id == null || id.trim().isEmpty())
+                ? "ip:" + ip : id.trim();
+        if (cid.length() > 80) cid = cid.substring(0, 80);
+        Client c = clients.get(cid);
+        if (c == null) {
+            if (clients.size() >= MAX_CLIENTS) return "";
+            c = new Client();
+            c.id = cid;
+            c.joinedSeq = ++clientSeq;
+            clients.put(cid, c);
+        }
+        c.ip = ip;
+        c.lastSeenMs = now;
+        return roleOf(cid);
+    }
+    private synchronized void pruneClients(long now) {
+        java.util.Iterator<Client> it = clients.values().iterator();
+        while (it.hasNext())
+            if (now - it.next().lastSeenMs > CLIENT_ACTIVE_MS) it.remove();
+    }
+    private synchronized String roleOf(String cid) {
+        pruneClients(System.currentTimeMillis());
+        for (Client c : clients.values())
+            return c.id.equals(cid) ? "controller" : "viewer";
+        return "viewer";
+    }
+    private synchronized int clientPosition(String cid) {
+        pruneClients(System.currentTimeMillis());
+        int pos = 0;
+        for (Client c : clients.values()) {
+            pos++;
+            if (c.id.equals(cid)) return pos;
+        }
+        return pos + 1;
+    }
+    public synchronized int clientCount() {
+        pruneClients(System.currentTimeMillis());
+        return clients.size();
+    }
+    public synchronized String controllerIp() {
+        pruneClients(System.currentTimeMillis());
+        for (Client c : clients.values()) return c.ip == null ? "" : c.ip;
+        return "";
+    }
+    private synchronized void removeClient(String id, String ip) {
+        String cid = (id == null || id.trim().isEmpty())
+                ? "ip:" + ip : id.trim();
+        clients.remove(cid);
+    }
+    private String clientIdOf(Map<String, String> params, String ip) {
+        String id = params.get("c");
+        return (id == null || id.trim().isEmpty()) ? "ip:" + ip : id.trim();
     }
 
     private void acceptLoop() {
@@ -284,8 +363,18 @@ public final class RemoteServer {
                     pinFailures = 0;
                     lastActivityMs = System.currentTimeMillis();
                     lastClientIp = clientIp;
+                    String role = touchClient(params.get("c"), clientIp);
                     if (listener != null) listener.onClient(clientIp);
-                    response = token;
+                    // New phones send a client id and get their
+                    // role; legacy phones get the bare token as
+                    // before, so old pairing never breaks.
+                    response = (params.get("c") == null
+                            || params.get("c").trim().isEmpty())
+                            ? token
+                            : token + "\nrole=" + role
+                                    + "\nclients=" + clientCount()
+                                    + "\nposition=" + clientPosition(
+                                            clientIdOf(params, clientIp));
                 } else {
                     if (++pinFailures >= 5) {
                         pinLockedUntilMs = System.currentTimeMillis() + 60000L;
@@ -302,15 +391,26 @@ public final class RemoteServer {
                 } else {
                     lastActivityMs = System.currentTimeMillis();
                     lastClientIp = clientIp;
+                    String role = touchClient(params.get("c"), clientIp);
                     if (listener != null) listener.onClient(clientIp);
                     String state = listener != null ? listener.onStateRequest() : "";
-                    response = state == null ? "" : state;
+                    response = (state == null ? "" : state)
+                            + "role=" + role + "\n"
+                            + "clients=" + clientCount() + "\n"
+                            + "position=" + clientPosition(
+                                    clientIdOf(params, clientIp)) + "\n";
                 }
             } else if ("/api/sync".equals(path) && "POST".equals(method)) {
                 contentType = "text/plain; charset=utf-8";
                 if (!tokenOk(params.get("k"))) {
                     status = 403;
                     response = "forbidden";
+                } else if (!"controller".equals(
+                        touchClient(params.get("c"), clientIp))) {
+                    // Viewers follow only: their sync must not
+                    // change the screen's settings/favorites.
+                    status = 403;
+                    response = "viewer";
                 } else {
                     lastActivityMs = System.currentTimeMillis();
                     lastClientIp = clientIp;
@@ -323,6 +423,10 @@ public final class RemoteServer {
                 if (!tokenOk(params.get("k"))) {
                     status = 403;
                     response = "forbidden";
+                } else if (!"controller".equals(
+                        touchClient(params.get("c"), clientIp))) {
+                    status = 403;
+                    response = "viewer";
                 } else {
                     String action = params.get("a");
                     String arg = params.get("q");
@@ -334,6 +438,18 @@ public final class RemoteServer {
                     }
                     response = "ok";
                 }
+            } else if ("/api/leave".equals(path) && "POST".equals(method)) {
+                contentType = "text/plain; charset=utf-8";
+                if (!tokenOk(params.get("k"))) {
+                    status = 403;
+                    response = "forbidden";
+                } else {
+                    // Explicit disconnect: control passes at once
+                    // to the next connected phone, if any.
+                    removeClient(params.get("c"), clientIp);
+                    if (listener != null) listener.onClient(clientIp);
+                    response = "ok";
+                }
             } else if ("/pair".equals(path) && "POST".equals(method)) {
                 if (System.currentTimeMillis() < pinLockedUntilMs) {
                     status = 429;
@@ -342,6 +458,7 @@ public final class RemoteServer {
                     pinFailures = 0;
                     lastActivityMs = System.currentTimeMillis();
                     lastClientIp = clientIp;
+                    touchClient(null, clientIp);
                     if (listener != null) listener.onClient(clientIp);
                     response = controlPage();
                 } else {
@@ -356,6 +473,7 @@ public final class RemoteServer {
                 if (tokenOk(params.get("k"))) {
                     lastActivityMs = System.currentTimeMillis();
                     lastClientIp = clientIp;
+                    touchClient(null, clientIp);
                     if (listener != null) listener.onClient(clientIp);
                     response = controlPage();
                 } else {
@@ -445,16 +563,32 @@ public final class RemoteServer {
                 + Lang.s("<button onclick='search()'>بحث</button></div>")
                 + Lang.s("<p class='hint' id='st'>متصل بالرسيفر</p>")
                 + "<script>var K='" + token + "';"
-                + "function post(a,q){var b='k='+encodeURIComponent(K)+'&a='+a"
+                + "var CID='web-'+Math.random().toString(36).slice(2)+Date.now().toString(36);"
+                + "var ROLE='';"
+                + "function post(a,q){if(ROLE==='viewer')return;"
+                + "var b='k='+encodeURIComponent(K)+'&c='+encodeURIComponent(CID)+'&a='+a"
                 + "+(q!==undefined?'&q='+encodeURIComponent(q):'');"
                 + "fetch('/cmd',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:b})"
                 + ".then(function(r){document.getElementById('st').textContent="
-                + Lang.s("r.ok?'تم إرسال الأمر':'انقطع الاتصال؛ أعد مسح الباركود من الرسيفر';})")
+                + Lang.s("r.ok?'تم إرسال الأمر':'التحكم عند أول جوال مرتبط؛ أنت تتابع فقط';})")
                 + ".catch(function(){document.getElementById('st').textContent="
                 + Lang.s("'تعذّر الوصول للرسيفر؛ تأكد من نفس الواي فاي';});}")
                 + "function c(a){post(a);}"
                 + "function search(){var q=document.getElementById('q').value.trim();if(q)post('search',q);}"
                 + "document.getElementById('q').addEventListener('keydown',function(e){if(e.key==='Enter')search();});"
+                + "function heartbeat(){fetch('/api/state?k='+encodeURIComponent(K)+'&c='+encodeURIComponent(CID))"
+                + ".then(function(r){return r.text();}).then(function(t){"
+                + "var m=/role=(\\w+)/.exec(t);var role=m?m[1]:'';"
+                + "if(role!==ROLE){ROLE=role;var dis=(role==='viewer');"
+                + "var bs=document.querySelectorAll('button,input');"
+                + "for(var i=0;i<bs.length;i++)bs[i].disabled=dis;"
+                + "document.getElementById('st').textContent=dis?"
+                + Lang.s("'أنت تتابع فقط؛ التحكم عند أول جوال مرتبط وينتقل إليك إن انفصل'")
+                + ":"
+                + Lang.s("'أنت المتحكم بالشاشة الآن'")
+                + ";}}).catch(function(){});}"
+                + "heartbeat();setInterval(heartbeat,5000);"
+                + "window.addEventListener('pagehide',function(){try{navigator.sendBeacon('/api/leave','k='+encodeURIComponent(K)+'&c='+encodeURIComponent(CID));}catch(e){}});"
                 + "</script></body></html>";
     }
 

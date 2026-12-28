@@ -67,6 +67,7 @@ public final class Player {
     // (Assabile full-surah set / MP3Quran fallback candidate)
     // over same-reciter timings of a different recording.
     private static volatile String currentSourceUrl = "";
+    private static volatile String currentLocalPath = "";
     private static volatile int downloadPct = -1;
 
     private static final AudioManager.OnAudioFocusChangeListener FOCUS =
@@ -123,6 +124,9 @@ public final class Player {
     }
     public static String lastError() { return lastError; }
     public static String currentSourceUrl() { return currentSourceUrl; }
+    /** Downloaded local file actually playing ("" when direct),
+     *  so tracking can analyse its real pauses (v1.10.28). */
+    public static String currentLocalPath() { return currentLocalPath; }
     public static boolean isPlaying() { try { return mp != null && mp.isPlaying(); } catch (Throwable e) { return false; } }
     public static int position() { try { return mp != null ? mp.getCurrentPosition() : 0; } catch (Throwable e) { return 0; } }
     public static int duration() { try { return mp != null ? mp.getDuration() : 0; } catch (Throwable e) { return 0; } }
@@ -166,10 +170,30 @@ public final class Player {
             } catch (Throwable ignored) {}
             List<String> urls = new ArrayList<String>();
             if (r != null) {
+                // v1.10.28 (Ali: tracking still bad, radical
+                // fix): when this reading has forced-aligned
+                // word timings for an exact file (139
+                // recitations, quran-word-align CC BY 4.0), play
+                // THAT file first so the displayed ayah/word is
+                // the heard one by construction. Assabile and
+                // SurahQuran remain the fallbacks, unchanged.
+                try {
+                    Api.ExactRecording ex = a == null ? null
+                            : Api.exactRecording(a, r);
+                    if (ex != null) {
+                        urls.add(ex.audioUrl(surahNumber));
+                        diag(a, "exact-timed audio first slug=" + ex.slug);
+                    }
+                } catch (Throwable ignored) {}
                 String u1 = r.audioUrlAssabile(surahNumber);
                 if (u1 != null && !u1.isEmpty()) urls.add(u1);
                 String u2 = r.audioUrlSurahQuran(surahNumber);
                 if (u2 != null && !u2.isEmpty() && !urls.contains(u2)) urls.add(u2);
+                // de-duplicate keeping order (exact file may equal
+                // an Assabile cdn.mp3quran link)
+                List<String> dedup = new ArrayList<String>();
+                for (String u : urls) if (u != null && !dedup.contains(u)) dedup.add(u);
+                urls = dedup;
             }
             diag(a, "play surah=" + surahNumber + " reciter="
                     + (r == null ? "?" : r.reciterName) + " " + deviceInfo()
@@ -222,6 +246,45 @@ public final class Player {
         Thread t = new Thread(new Runnable() {
             @Override public void run() {
                 try {
+                    // v1.10.33 (Ali approved: restore MP3Quran,
+                    // its tracking primary): when this reading
+                    // has timings at MP3Quran, play MP3Quran's
+                    // own file first (right after the exact-file
+                    // recording, which is an MP3Quran file too)
+                    // so its ayah/word timings track the very
+                    // file heard. Assabile/SurahQuran stay as
+                    // fallbacks unchanged. Fetched here on the
+                    // chain thread, never on the UI thread. A
+                    // named sub-reading (second khatma,
+                    // translation...) is a different recording:
+                    // never swap its audio, same guard as the
+                    // exact-file recording.
+                    if (downloadFirst && fallbackRecitation != null
+                            && !(fallbackRecitation.assabileMoshaf != null
+                            && !fallbackRecitation.assabileMoshaf.isEmpty()
+                            && fallbackRecitation.assabileNote != null
+                            && !fallbackRecitation.assabileNote.trim().isEmpty())) {
+                        try {
+                            List<String> mp3 = Api.mp3AudioUrls(a,
+                                    fallbackRecitation.reciterName,
+                                    fallbackRecitation.riwayah,
+                                    fallbackRecitation.style, fallbackSurah);
+                            if (!mp3.isEmpty()) {
+                                List<String> ordered = new ArrayList<String>();
+                                if (!urls.isEmpty() && urls.get(0).contains(
+                                        "cdn.mp3quran.net/audio/"))
+                                    ordered.add(urls.get(0));
+                                for (String u : mp3)
+                                    if (!ordered.contains(u)) ordered.add(u);
+                                for (String u : urls)
+                                    if (!ordered.contains(u)) ordered.add(u);
+                                urls.clear();
+                                urls.addAll(ordered);
+                                diag(a, "mp3quran primary audio urls="
+                                        + mp3.size());
+                            }
+                        } catch (Throwable ignored) {}
+                    }
                     if (downloadFirst) {
                         for (int i = 0; i < urls.size(); i++) {
                             if (gen != generation) return;
@@ -243,13 +306,9 @@ public final class Player {
                             }
                         }
                     }
-                    // v1.10.23 (Ali): some reciters' audio does not
-                    // work from Assabile/SurahQuran, so MP3Quran is
-                    // an additional fallback source, same working
-                    // path: download in-app, then play the local
-                    // file. Only reached when both of Ali's sources
-                    // failed (or had no link), so nothing that
-                    // works today changes.
+                    // Safety net: MP3Quran candidates again if
+                    // the primary fetch above failed transiently
+                    // (already-tried URLs are skipped).
                     if (fallbackRecitation != null && downloadFirst) {
                         try {
                             List<String> mp3 = Api.mp3AudioUrls(a,
@@ -314,7 +373,7 @@ public final class Player {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] h = md.digest(url.getBytes("UTF-8"));
             StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < 16; i++) sb.append(String.format("%02x", h[i]));
+            for (int i = 0; i < 16; i++) sb.append(String.format(java.util.Locale.US, "%02x", h[i]));
             return sb.toString() + ".mp3";
         } catch (Throwable e) {
             return Math.abs(url.hashCode()) + ".mp3";
@@ -454,6 +513,8 @@ public final class Player {
                         }
                         player.start();
                         currentSourceUrl = srcUrl == null ? "" : srcUrl;
+                        currentLocalPath = source != null
+                                && !source.startsWith("http") ? source : "";
                         lastError = "";
                         diag(a, "attempt " + label + " PREPARED+STARTED"
                                 + " dur=" + player.getDuration()

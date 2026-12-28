@@ -22,6 +22,8 @@ public class PopupActivity extends Activity {
         catch (Throwable t) { try { finish(); } catch (Throwable ignored) {} }
     }
     private void onCreateInner(Bundle savedInstanceState) {
+        // v1.10.27 (Ali): never over the open app.
+        if (MainActivity.appForeground) { finish(); return; }
         setRequestedOrientation(DeviceMode.isPhone(this)
                 ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
