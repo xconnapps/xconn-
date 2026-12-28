@@ -38,7 +38,7 @@ import java.util.Map;
  */
 public final class RemoteServer {
     public interface Listener {
-        /** action: up/down/left/right/ok/back/playpause/volup/voldown/search/seekfwd/seekback; arg for search. */
+        /** action: up/down/left/right/ok/back/playpause/volup/voldown/search/seekfwd/seekback/play; arg for search, and for play "recitationCode|surah". */
         void onCommand(String action, String arg);
         /** A phone paired / sent a command; ip is the phone address. */
         void onClient(String ip);

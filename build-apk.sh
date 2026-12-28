@@ -25,7 +25,7 @@ echo "== aapt2 link =="
   -I "$ANDROID_JAR" \
   --java "$OUT/gen" \
   --min-sdk-version 21 --target-sdk-version 34 \
-  --version-code 32 --version-name 1.10.18 \
+  --version-code 40 --version-name 1.10.26 \
   -o "$OUT/unsigned.apk" \
   "$OUT"/compiled-res/*.flat
 

@@ -84,12 +84,24 @@ public class OverlayService extends Service {
             lp.y = 0;
             root = strip;
             wm.addView(root, lp);
-            if (soundKind != null) PopupAudio.playPrayer(this, soundKind, ttsText);
-            else PopupAudio.play(this, audioUrl, ttsText);
+            // v1.10.24 (Ali): a popup with sound goes after its
+            // sound ends, instead of a fixed duration cutting it.
+            // No sound: the chosen duration (default 20s) as before.
+            // A generous cap only guards a hung player.
+            PopupAudio.setOnFinished(new Runnable() {
+                @Override public void run() {
+                    handler.postDelayed(new Runnable() {
+                        @Override public void run() { stopSelf(); }
+                    }, 600L);
+                }
+            });
+            boolean sounding = soundKind != null
+                    ? PopupAudio.playPrayer(this, soundKind, ttsText)
+                    : PopupAudio.play(this, audioUrl, ttsText);
             strip.requestFocus();
             handler.postDelayed(new Runnable() {
                 @Override public void run() { stopSelf(); }
-            }, "adhan".equals(soundKind) ? 200000L
+            }, sounding ? ("adhan".equals(soundKind) ? 200000L : 600000L)
                     : Prefs.popupDurationSec(this) * 1000L);
         } catch (Throwable e) {
             stopSelf();
@@ -98,6 +110,7 @@ public class OverlayService extends Service {
     }
 
     private void remove() {
+        try { PopupAudio.setOnFinished(null); } catch (Throwable ignored) {}
         try { PopupAudio.stop(); } catch (Throwable ignored) {}
         try { handler.removeCallbacksAndMessages(null); } catch (Throwable ignored) {}
         if (wm != null && root != null) {

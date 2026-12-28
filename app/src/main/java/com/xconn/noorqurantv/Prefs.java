@@ -157,6 +157,10 @@ public final class Prefs {
     // ayah tracking, both saved choices, default off.
     public static boolean readingDimOn(Context c) { return sp(c).getBoolean("reading_dim_on", false); }
     public static boolean playerFullscreenOn(Context c) { return sp(c).getBoolean("player_fullscreen_on", false); }
+    // v1.10.25 test (Ali): voice-recognition tracking, an extra option
+    // beside timing tracking; default off, mic permission asked only
+    // when the user enables it in Settings.
+    public static boolean voiceTrackingOn(Context c) { return sp(c).getBoolean("voice_tracking_on", false); }
     /** Reading-screen ayah font size (sp), user-adjustable, saved. */
     public static int readingFontSp(Context c) {
         int v = sp(c).getInt("reading_font_sp", 0);

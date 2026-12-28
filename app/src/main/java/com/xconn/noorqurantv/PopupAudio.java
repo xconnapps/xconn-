@@ -26,6 +26,12 @@ public final class PopupAudio {
     private static int generation = 0;
     private static float volume = 0.65f;
     private static boolean prayerMode = false;
+    // v1.10.24 (Ali): a popup with sound stays until its sound
+    // ends, then goes — no fixed duration cutting it off. The
+    // popup registers here and is dismissed on natural finish
+    // (completion / TTS done / failure with nothing left to
+    // play); an external stop() (close/open/auto) never fires it.
+    private static Runnable onFinished;
     private static boolean resumeRecitation = false;
     public static volatile String lastStatus = "";
 
@@ -47,27 +53,47 @@ public final class PopupAudio {
                 }
             };
 
-    /** Play popup audio if enabled. audioUrl may be null/empty -> TTS text. */
-    public static synchronized void play(Context ctx, String audioUrl, String ttsText) {
-        try { playInner(ctx, audioUrl, ttsText); } catch (Throwable ignored) {}
+    public static synchronized void setOnFinished(Runnable r) {
+        onFinished = r;
     }
-    private static void playInner(Context ctx, String audioUrl, String ttsText) {
+    private static void fireFinished() {
+        Runnable r = onFinished;
+        onFinished = null;
+        if (r != null) try { r.run(); } catch (Throwable ignored) {}
+    }
+    /** Natural end of the sound: clean up, then tell the popup. */
+    private static void finishLocked() {
         stopLocked();
-        if (!Prefs.popupAudioOn(ctx)) return;
+        fireFinished();
+    }
+
+    /** Play popup audio if enabled. audioUrl may be null/empty -> TTS text.
+     *  Returns true when a sound is actually being attempted, so
+     *  the popup waits for it to end instead of a fixed timer. */
+    public static synchronized boolean play(Context ctx, String audioUrl, String ttsText) {
+        try { return playInner(ctx, audioUrl, ttsText); }
+        catch (Throwable ignored) { return false; }
+    }
+    private static boolean playInner(Context ctx, String audioUrl, String ttsText) {
+        stopLocked();
+        if (!Prefs.popupAudioOn(ctx)) return false;
         // v1.10.13: popup sound never interrupts a recitation.
         try {
-            if (Player.isPlaying() || Player.isPreparing()) return;
+            if (Player.isPlaying() || Player.isPreparing()) return false;
         } catch (Throwable ignored) {}
         int pct = Prefs.popupVolumePercent(ctx);
-        if (pct <= 0) return; // muted
+        if (pct <= 0) return false; // muted
         volume = pct / 100f;
         final int gen = ++generation;
         final Context app = ctx.getApplicationContext();
         if (audioUrl != null && !audioUrl.trim().isEmpty()) {
             playUrl(app, audioUrl.trim(), ttsText, gen);
+            return true;
         } else if (ttsText != null && !ttsText.trim().isEmpty()) {
             speak(app, ttsText.trim(), gen);
+            return true;
         }
+        return false;
     }
 
     /**
@@ -77,26 +103,28 @@ public final class PopupAudio {
      * kind: "adhan" or "prayer_pre_voice"; ttsText is the spoken
      * announcement for the latter (already localized).
      */
-    public static synchronized void playPrayer(Context ctx, String kind, String ttsText) {
+    public static synchronized boolean playPrayer(Context ctx, String kind, String ttsText) {
         try {
             stopLocked();
             boolean adhan = "adhan".equals(kind);
-            if (adhan ? !Prefs.adhanAudioOn(ctx) : !Prefs.prayerPreVoiceOn(ctx)) return;
+            if (adhan ? !Prefs.adhanAudioOn(ctx) : !Prefs.prayerPreVoiceOn(ctx)) return false;
             int pct = Prefs.prayerAudioVolumePercent(ctx);
-            if (pct <= 0) return;
+            if (pct <= 0) return false;
             volume = pct / 100f;
             prayerMode = true;
             resumeRecitation = Player.pauseForInterruption();
             final int gen = ++generation;
             final Context app = ctx.getApplicationContext();
-            if (adhan) playAdhanAsset(app, gen);
-            else if (ttsText != null && !ttsText.trim().isEmpty())
+            if (adhan) { playAdhanAsset(app, gen); return true; }
+            else if (ttsText != null && !ttsText.trim().isEmpty()) {
                 speakLocalized(app, ttsText.trim(), gen);
-            else stopLocked();
+                return true;
+            } else stopLocked();
         } catch (Throwable t) {
             try { CrashLog.record(ctx, "صوت الأذان/تنبيه الصلاة", t); } catch (Throwable ignored) {}
             try { stopLocked(); } catch (Throwable ignored) {}
         }
+        return false;
     }
     private static void playAdhanAsset(final Context ctx, final int gen) {
         if (!requestFocus(ctx)) { stopLocked(); return; }
@@ -118,7 +146,7 @@ public final class PopupAudio {
             });
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override public void onCompletion(MediaPlayer p) {
-                    synchronized (PopupAudio.class) { if (gen == generation) stopLocked(); }
+                    synchronized (PopupAudio.class) { if (gen == generation) finishLocked(); }
                 }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
@@ -128,7 +156,7 @@ public final class PopupAudio {
                             try { CrashLog.recordMessage(ctx, "صوت الأذان",
                                     "player what=" + what + " extra=" + extra); }
                             catch (Throwable ignored) {}
-                            stopLocked();
+                            finishLocked();
                         }
                     }
                     return true;
@@ -222,7 +250,7 @@ public final class PopupAudio {
             });
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override public void onCompletion(MediaPlayer p) {
-                    synchronized (PopupAudio.class) { if (gen == generation) stopLocked(); }
+                    synchronized (PopupAudio.class) { if (gen == generation) finishLocked(); }
                 }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
@@ -245,7 +273,7 @@ public final class PopupAudio {
                                     } else if (ttsText != null && !ttsText.trim().isEmpty()) {
                                         speak(ctx, ttsText.trim(), gen);
                                     } else {
-                                        abandonFocus();
+                                        finishLocked();
                                     }
                                 }
                             }
@@ -271,7 +299,7 @@ public final class PopupAudio {
                 @Override public void onInit(int status) {
                     synchronized (PopupAudio.class) {
                         if (gen != generation || tts == null) return;
-                        if (status != TextToSpeech.SUCCESS) { stopLocked(); return; }
+                        if (status != TextToSpeech.SUCCESS) { finishLocked(); return; }
                         String code = Lang.code(ctx);
                         Locale want = Lang.EN.equals(code) ? Locale.ENGLISH
                                 : Lang.FR.equals(code) ? Locale.FRENCH : new Locale("ar");
@@ -280,7 +308,7 @@ public final class PopupAudio {
                             // Fall back to Arabic voice/text if present.
                             Locale arabic = new Locale("ar");
                             if (tts.isLanguageAvailable(arabic) < TextToSpeech.LANG_AVAILABLE) {
-                                stopLocked(); return;
+                                finishLocked(); return;
                             }
                             tts.setLanguage(arabic);
                         } else {
@@ -292,12 +320,12 @@ public final class PopupAudio {
                                 @Override public void onStart(String id) {}
                                 @Override public void onDone(String id) {
                                     synchronized (PopupAudio.class) {
-                                        if (gen == generation) stopLocked();
+                                        if (gen == generation) finishLocked();
                                     }
                                 }
                                 @Override public void onError(String id) {
                                     synchronized (PopupAudio.class) {
-                                        if (gen == generation) stopLocked();
+                                        if (gen == generation) finishLocked();
                                     }
                                 }
                             });
@@ -319,14 +347,30 @@ public final class PopupAudio {
                 @Override public void onInit(int status) {
                     synchronized (PopupAudio.class) {
                         if (gen != generation || tts == null) return;
-                        if (status != TextToSpeech.SUCCESS) { stopLocked(); return; }
+                        if (status != TextToSpeech.SUCCESS) { finishLocked(); return; }
                         Locale arabic = new Locale("ar");
                         int available = tts.isLanguageAvailable(arabic);
                         if (available < TextToSpeech.LANG_AVAILABLE) {
-                            stopLocked(); // no Arabic voice: text only, silently
+                            finishLocked(); // no Arabic voice: text only
                             return;
                         }
                         tts.setLanguage(arabic);
+                        try {
+                            tts.setOnUtteranceProgressListener(
+                                    new android.speech.tts.UtteranceProgressListener() {
+                                @Override public void onStart(String id) {}
+                                @Override public void onDone(String id) {
+                                    synchronized (PopupAudio.class) {
+                                        if (gen == generation) finishLocked();
+                                    }
+                                }
+                                @Override public void onError(String id) {
+                                    synchronized (PopupAudio.class) {
+                                        if (gen == generation) finishLocked();
+                                    }
+                                }
+                            });
+                        } catch (Throwable ignored) {}
                         Bundle params = new Bundle();
                         params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume);
                         params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM,

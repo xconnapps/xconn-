@@ -71,7 +71,7 @@ public final class CrashLog {
                 }
             }
             String s = sb.toString();
-            if (s.length() > 1500) s = s.substring(0, 1500);
+            if (s.length() > 6000) s = s.substring(s.length() - 6000);
             SharedPreferences sp = Prefs.sp(ctx.getApplicationContext());
             // commit (not apply): the process may die right after.
             sp.edit().putString(KEY, s).commit();
@@ -84,9 +84,25 @@ public final class CrashLog {
             String s = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
                     .format(new Date()) + " | " + what
                     + (detail != null && !detail.isEmpty() ? "\n" + detail : "");
-            if (s.length() > 1500) s = s.substring(0, 1500);
+            if (s.length() > 6000) s = s.substring(s.length() - 6000);
             Prefs.sp(ctx.getApplicationContext()).edit()
                     .putString(KEY, s).commit();
+        } catch (Throwable ignored) {}
+    }
+
+
+    /** v1.10.19 test: append a diagnostic line, keeping the tail. */
+    public static synchronized void appendMessage(Context ctx, String what, String detail) {
+        if (ctx == null) return;
+        try {
+            String line = new SimpleDateFormat("HH:mm:ss", Locale.US)
+                    .format(new Date()) + " | " + what
+                    + (detail != null && !detail.isEmpty() ? " | " + detail : "");
+            SharedPreferences sp = Prefs.sp(ctx.getApplicationContext());
+            String old = sp.getString(KEY, "");
+            String s = (old == null || old.isEmpty()) ? line : old + "\n" + line;
+            if (s.length() > 6000) s = s.substring(s.length() - 6000);
+            sp.edit().putString(KEY, s).commit();
         } catch (Throwable ignored) {}
     }
 

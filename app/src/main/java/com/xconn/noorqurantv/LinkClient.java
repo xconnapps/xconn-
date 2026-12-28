@@ -44,7 +44,15 @@ public final class LinkClient {
     }
 
     public static void command(String ip, String token, String action) throws LinkException {
-        post(ip, "/cmd", "k=" + SyncData.enc(token) + "&a=" + SyncData.enc(action));
+        command(ip, token, action, "");
+    }
+
+    /** Command with an argument (e.g. play: recitation code|surah).
+     *  Same token-protected /cmd endpoint as every other command. */
+    public static void command(String ip, String token, String action, String arg)
+            throws LinkException {
+        post(ip, "/cmd", "k=" + SyncData.enc(token) + "&a=" + SyncData.enc(action)
+                + "&q=" + SyncData.enc(arg == null ? "" : arg));
     }
 
     /** Tolerate what a user actually types/pastes: Arabic-Indic

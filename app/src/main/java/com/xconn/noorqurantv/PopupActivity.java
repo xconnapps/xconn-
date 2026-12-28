@@ -62,11 +62,23 @@ public class PopupActivity extends Activity {
         lp.gravity = Gravity.TOP;
         root.addView(strip, lp);
         setContentView(root);
-        if (soundKind != null) PopupAudio.playPrayer(this, soundKind, ttsText);
-        else PopupAudio.play(this, audioUrl, ttsText);
+        // v1.10.24 (Ali): popup with sound goes after its sound
+        // ends; no sound keeps the chosen duration (default 20s).
+        PopupAudio.setOnFinished(new Runnable() {
+            @Override public void run() {
+                handler.postDelayed(new Runnable() {
+                    @Override public void run() {
+                        if (!isFinishing()) finish();
+                    }
+                }, 600L);
+            }
+        });
+        boolean sounding = soundKind != null
+                ? PopupAudio.playPrayer(this, soundKind, ttsText)
+                : PopupAudio.play(this, audioUrl, ttsText);
         handler.postDelayed(new Runnable() {
             @Override public void run() { if (!isFinishing()) finish(); }
-        }, "adhan".equals(soundKind) ? 200000L
+        }, sounding ? ("adhan".equals(soundKind) ? 200000L : 600000L)
                 : Prefs.popupDurationSec(this) * 1000L);
     }
 
@@ -78,6 +90,7 @@ public class PopupActivity extends Activity {
         return super.onKeyDown(keyCode, event);
     }
     @Override protected void onDestroy() {
+        try { PopupAudio.setOnFinished(null); } catch (Throwable ignored) {}
         try { PopupAudio.stop(); } catch (Throwable ignored) {}
         try { handler.removeCallbacksAndMessages(null); } catch (Throwable ignored) {}
         super.onDestroy();
