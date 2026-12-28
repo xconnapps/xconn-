@@ -138,6 +138,10 @@ public final class Prefs {
     public static boolean madinahOn(Context c) { return sp(c).getBoolean("madinah_on", true); }
     public static boolean verseDuaPopupOn(Context c) { return sp(c).getBoolean("verse_dua_popup_on", true); }
     public static boolean miniPlayerOn(Context c) { return sp(c).getBoolean("mini_player_on", true); }
+    // v1.10.12 (Ali): dim while reading/playing + fullscreen
+    // ayah tracking, both saved choices, default off.
+    public static boolean readingDimOn(Context c) { return sp(c).getBoolean("reading_dim_on", false); }
+    public static boolean playerFullscreenOn(Context c) { return sp(c).getBoolean("player_fullscreen_on", false); }
     public static String citySource(Context c) { return sp(c).getString("city_source", ""); }
     public static void setCitySource(Context c, String s) { sp(c).edit().putString("city_source", s).apply(); }
     // Resume position per recitation+surah (ms), saved while playing.

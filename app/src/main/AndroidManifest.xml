@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <!-- Visibility for detecting Ali's receiver weather app (Weather Forecast 2.2) -->
     <queries>
@@ -52,6 +54,10 @@
             android:launchMode="singleTop"
             android:theme="@style/PopupTheme" />
         <service android:name=".OverlayService" android:exported="false" />
+        <service
+            android:name=".PlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
         <provider
             android:name=".ApkProvider"
             android:authorities="com.xconn.noorqurantv.apkprovider"

@@ -20,6 +20,15 @@ public class OrnamentView extends View {
     private final Path star = new Path();
     private boolean running = false;
     private boolean lifecyclePaused = false;
+    // v1.10.12: on the player screen while ayahs play, the
+    // full-screen ornament drops to ~7fps — still visibly alive,
+    // far less steady CPU/heat during hours of playback.
+    private boolean slowMode = false;
+    public void setSlowMode(boolean slow) {
+        if (slowMode == slow) return;
+        slowMode = slow;
+        if (running) invalidate();
+    }
     private final Path diaPath = new Path();
     private final android.graphics.RectF arcRect = new android.graphics.RectF();
     private long startMs = System.currentTimeMillis();
@@ -183,9 +192,10 @@ public class OrnamentView extends View {
         }
         if (running) {
             if (phone) {
-                long wait = Math.max(100, scrollPauseUntilMs - System.currentTimeMillis());
+                long wait = Math.max(slowMode ? 150 : 100,
+                        scrollPauseUntilMs - System.currentTimeMillis());
                 postInvalidateDelayed(wait); // phone ~10fps, paused in scroll
-            } else postInvalidateDelayed(50); // v1.10.11: ~20fps on TV (was 30) — full-screen redraw heat/memory on old boxes
+            } else postInvalidateDelayed(slowMode ? 150 : 50); // ~20fps TV, ~7fps on player while playing
         }
     }
 }

@@ -222,6 +222,10 @@ public final class OrnamentFrames {
         mandala(canvas, w - cx, h - cy, r, angleDeg, alpha);
     }
 
+    // v1.10.12: player screen while playing — ayah panel frame
+    // drops to ~7fps so hours of playback stay light.
+    public static volatile boolean slowMode = false;
+
     private static boolean animationOn(Context c) {
         try { return Prefs.animationOn(c); } catch (Exception e) { return true; }
     }
@@ -274,7 +278,7 @@ public final class OrnamentFrames {
         }
         private void updateTicker() {
             if (shouldAnimate()) {
-                if (!ticking) { ticking = true; postDelayed(ticker, 50); }
+                if (!ticking) { ticking = true; postDelayed(ticker, slowMode ? 150 : 50); }
             } else if (ticking) { ticking = false; removeCallbacks(ticker); }
         }
         @Override protected void onAttachedToWindow() {
@@ -349,7 +353,7 @@ public final class OrnamentFrames {
         }
         private void updateTicker() {
             if (shouldAnimate()) {
-                if (!ticking) { ticking = true; postDelayed(ticker, 100); }
+                if (!ticking) { ticking = true; postDelayed(ticker, slowMode ? 150 : 100); }
             } else if (ticking) { ticking = false; removeCallbacks(ticker); }
         }
         @Override protected void onAttachedToWindow() {

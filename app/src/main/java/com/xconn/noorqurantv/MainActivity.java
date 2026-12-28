@@ -88,6 +88,34 @@ public class MainActivity extends Activity {
     private String trackKey = "";
     private int trackSurah = 0;
     private List<Api.Word> trackWords;
+    // v1.10.12: words indexed by ayah once at load — rendering and
+    // the mini-player used to scan every word of the surah on
+    // every word change / every second during long playback.
+    private java.util.Map<Integer, List<Api.Word>> trackWordsByAyah;
+    private int lastMiniAyah = -1;
+    // v1.10.12 dim + fullscreen ayah tracking (Ali)
+    private boolean dimApplied = false;
+    private final Runnable redimRunnable = new Runnable() {
+        @Override public void run() { applyDim(); }
+    };
+    private FrameLayout playerFsOverlay;
+    private TextView playerFsText, playerFsLabel, playerFsTrans;
+    private LinearLayout playerFsControls;
+    private Button playerFsPlayBtn;
+    private final Runnable hidePlayerFsControls = new Runnable() {
+        @Override public void run() {
+            try {
+                if (playerFsOverlay == null || playerFsControls == null) return;
+                boolean hadFocus = playerFsControls.findFocus() != null;
+                playerFsControls.setVisibility(View.GONE);
+                if (hadFocus && !phoneMode) {
+                    playerFsOverlay.setFocusable(true);
+                    playerFsOverlay.requestFocus();
+                }
+            } catch (Throwable ignored) {}
+        }
+    };
+    private String lastMiniKey = "";
     private List<Api.Timing> trackTimings;
     private boolean trackWordLevel = false;
     private int lastTrackIndex = -2;
@@ -280,6 +308,7 @@ public class MainActivity extends Activity {
         try { if (ornamentView != null) ornamentView.setLifecyclePaused(false); }
         catch (Throwable ignored) {}
         try { if (liveWeb != null) liveWeb.onResume(); } catch (Throwable ignored) {}
+        applyDim();
         startClockTicker();
         if ("player".equals(currentScreen)) startTrackPolling();
         if (!firstResumeDone) { firstResumeDone = true; return; }
@@ -303,6 +332,15 @@ public class MainActivity extends Activity {
         try { if (ornamentView != null) ornamentView.setLifecyclePaused(true); }
         catch (Throwable ignored) {}
         try { if (liveWeb != null) liveWeb.onPause(); } catch (Throwable ignored) {}
+        ui.removeCallbacks(redimRunnable);
+        try {
+            if (getWindow() != null) {
+                android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.screenBrightness = -1f;
+                getWindow().setAttributes(lp);
+                dimApplied = false;
+            }
+        } catch (Throwable ignored) {}
         super.onPause();
     }
 
@@ -316,6 +354,13 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        try {
+            if (getWindow() != null) getWindow().clearFlags(
+                    android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            OrnateButton.slowMode = false;
+            OrnamentFrames.slowMode = false;
+            exitPlayerFullscreen();
+        } catch (Throwable ignored) {}
         clockTicking = false;
         trackPolling = false;
         linkPolling = false;
@@ -636,8 +681,19 @@ public class MainActivity extends Activity {
                             if ("player".equals(currentScreen)) refreshPlayerScreen();
                             else if (playerBar != null
                                     && playerBar.getVisibility() == View.VISIBLE
-                                    && miniAyahText != null && Player.isPlaying())
-                                miniAyahText.setTickerText(currentAyahPlainText());
+                                    && miniAyahText != null && Player.isPlaying()) {
+                                // v1.10.12: rebuild the strip text
+                                // only when the ayah actually changes.
+                                int ay = currentTrackAyah();
+                                if (ay != lastMiniAyah
+                                        || !trackKey.equals(lastMiniKey)) {
+                                    lastMiniAyah = ay;
+                                    lastMiniKey = trackKey;
+                                    miniAyahText.setTickerText(currentAyahPlainText());
+        lastMiniAyah = currentTrackAyah();
+        lastMiniKey = trackKey;
+                                }
+                            }
                         } catch (Throwable ignored) {}
                         try {
                             if ("ramadan".equals(currentScreen)
@@ -669,7 +725,225 @@ public class MainActivity extends Activity {
         }, 1000);
     }
 
+    /**
+     * v1.10.12 long-playback: keep the screen on while the player
+     * or live broadcast is visible (removed on leaving), and drop
+     * ornament animation to ~7fps on the player screen while ayahs
+     * play so hours of playback do not heat/drain the receiver.
+     * Other screens keep their exact previous look and motion.
+     */
+    private void applyPlaybackUiMode() {
+        try {
+            boolean keepOn = "player".equals(currentScreen)
+                    || "live".equals(currentScreen);
+            if (getWindow() != null) {
+                if (keepOn) getWindow().addFlags(
+                        android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(
+                        android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+            boolean slow = "player".equals(currentScreen) && Player.isPlaying();
+            if (ornamentView != null) ornamentView.setSlowMode(slow);
+            OrnateButton.slowMode = slow;
+            OrnamentFrames.slowMode = slow;
+        } catch (Throwable ignored) {}
+    }
+
+    private boolean dimEligible() {
+        return Prefs.readingDimOn(this)
+                && ("player".equals(currentScreen) || "reading".equals(currentScreen));
+    }
+    /** Dim via window brightness: the ayah stays readable. */
+    private void applyDim() {
+        try {
+            if (getWindow() == null) return;
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (dimEligible() && activityResumed) {
+                lp.screenBrightness = 0.12f;
+                dimApplied = true;
+            } else {
+                lp.screenBrightness = -1f; // system default
+                dimApplied = false;
+            }
+            getWindow().setAttributes(lp);
+        } catch (Throwable ignored) {}
+    }
+    /** Any key/touch wakes from dim; re-dims after 5s idle. */
+    private boolean wakeFromDim() {
+        if (!dimApplied) return false;
+        try {
+            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.screenBrightness = -1f;
+            getWindow().setAttributes(lp);
+            dimApplied = false;
+            ui.removeCallbacks(redimRunnable);
+            ui.postDelayed(redimRunnable, 5000);
+        } catch (Throwable ignored) {}
+        return true;
+    }
+    private void showPlayerFsControls() {
+        try {
+            if (playerFsOverlay == null || playerFsControls == null) return;
+            playerFsControls.setVisibility(View.VISIBLE);
+            if (playerFsPlayBtn != null) playerFsPlayBtn.setText(
+                    Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play"));
+            if (!phoneMode && playerFsPlayBtn != null) playerFsPlayBtn.requestFocus();
+            ui.removeCallbacks(hidePlayerFsControls);
+            ui.postDelayed(hidePlayerFsControls, 4000);
+        } catch (Throwable ignored) {}
+    }
+    private void enterPlayerFullscreen() {
+        try {
+            if (playerFsOverlay != null || shellFrame == null) return;
+            FrameLayout ov = new FrameLayout(this);
+            ov.setBackgroundColor(Color.BLACK);
+            ov.setLayoutDirection(Lang.rtl(this)
+                    ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+            LinearLayout col = Ui.column(this);
+            col.setGravity(Gravity.CENTER);
+            col.setPadding(Ui.dp(this, 28), Ui.dp(this, 18),
+                    Ui.dp(this, 28), Ui.dp(this, 18));
+            playerFsLabel = Ui.text(this, "", 15, Ui.GOLD, true);
+            playerFsLabel.setGravity(Gravity.CENTER);
+            col.addView(playerFsLabel);
+            ScrollView fsScroll = new ScrollView(this);
+            fsScroll.setFocusable(false);
+            playerFsText = Ui.text(this, "", phoneMode ? 30 : 42, Ui.TEXT, false);
+            Fonts.applyQuran(playerFsText);
+            playerFsText.setGravity(Gravity.CENTER);
+            playerFsText.setLineSpacing(0, 1.6f);
+            fsScroll.addView(playerFsText, new ScrollView.LayoutParams(
+                    ScrollView.LayoutParams.MATCH_PARENT,
+                    ScrollView.LayoutParams.WRAP_CONTENT));
+            col.addView(fsScroll, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+            playerFsTrans = Ui.text(this, "", 15, Ui.MUTED, false);
+            playerFsTrans.setGravity(Gravity.CENTER);
+            playerFsTrans.setVisibility(
+                    Lang.translationId(this) > 0 ? View.VISIBLE : View.GONE);
+            col.addView(playerFsTrans);
+            ov.addView(col, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            // Controls: auto-hide after 4s, any key/touch shows them.
+            playerFsControls = Ui.row(this);
+            playerFsControls.setGravity(Gravity.CENTER);
+            playerFsControls.setBackgroundColor(Color.argb(190, 4, 4, 4));
+            playerFsControls.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
+                    Ui.dp(this, 10), Ui.dp(this, 6));
+            Button prev = Ui.button(this, Lang.t(this, "prev_surah"), 12);
+            prev.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Player.savePosition(MainActivity.this);
+                    Player.previous(MainActivity.this); showPlayerFsControls();
+                }
+            });
+            playerFsPlayBtn = Ui.button(this,
+                    Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play"), 14);
+            playerFsPlayBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Player.savePosition(MainActivity.this);
+                    Player.toggle(); showPlayerFsControls();
+                }
+            });
+            Button next = Ui.button(this, Lang.t(this, "next_surah"), 12);
+            next.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    Player.savePosition(MainActivity.this);
+                    Player.next(MainActivity.this); showPlayerFsControls();
+                }
+            });
+            Button dim = Ui.button(this, Lang.s("تعتيم") + ": "
+                    + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 12);
+            dim.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    boolean now = !Prefs.readingDimOn(MainActivity.this);
+                    Prefs.setBool(MainActivity.this, "reading_dim_on", now);
+                    dim.setText(Lang.s("تعتيم") + ": "
+                            + (now ? Lang.s("مفعّل") : Lang.s("معطّل")));
+                    ui.removeCallbacks(redimRunnable);
+                    if (now) ui.postDelayed(redimRunnable, 4000);
+                    else applyDim();
+                    showPlayerFsControls();
+                }
+            });
+            Button exit = Ui.button(this, Lang.s("الخروج من ملء الشاشة"), 12);
+            exit.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { exitPlayerFullscreen(); }
+            });
+            playerFsControls.addView(prev, Ui.weightLp(1, Ui.dp(this, 3)));
+            playerFsControls.addView(playerFsPlayBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+            playerFsControls.addView(next, Ui.weightLp(1, Ui.dp(this, 3)));
+            playerFsControls.addView(dim, Ui.weightLp(1, Ui.dp(this, 3)));
+            playerFsControls.addView(exit, Ui.weightLp(1.4f, Ui.dp(this, 3)));
+            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT);
+            clp.gravity = Gravity.BOTTOM;
+            ov.addView(playerFsControls, clp);
+            playerFsOverlay = ov;
+            shellFrame.addView(ov, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT));
+            // Force a fresh render into both the panel and overlay.
+            shownAyah = -1; shownWord = -1;
+            updateHighlight();
+            if (shownAyah < 0) renderCurrentAyah(firstTrackAyah(), 0);
+            showPlayerFsControls();
+            applyDim();
+        } catch (Throwable ignored) {}
+    }
+    private void exitPlayerFullscreen() {
+        try {
+            ui.removeCallbacks(hidePlayerFsControls);
+            if (playerFsOverlay != null && shellFrame != null)
+                shellFrame.removeView(playerFsOverlay);
+        } catch (Throwable ignored) {}
+        playerFsOverlay = null; playerFsText = null;
+        playerFsLabel = null; playerFsTrans = null;
+        playerFsControls = null; playerFsPlayBtn = null;
+        try { if (playButton != null && !phoneMode) playButton.requestFocus(); }
+        catch (Throwable ignored) {}
+    }
+
     private void show(String screen, boolean push) {
+        // v1.10.12: the QR/link screen must ALWAYS appear. Guard
+        // the whole navigation path (not just screenPhone itself):
+        // any failure before/after it falls back to a minimal
+        // in-screen message with the written link/PIN and retry.
+        if ("phone".equals(screen)) {
+            try { showInner(screen, push); }
+            catch (Throwable t) {
+                try { phoneFallbackScreen(); } catch (Throwable ignored) {}
+            }
+            return;
+        }
+        showInner(screen, push);
+    }
+    private void phoneFallbackScreen() {
+        currentScreen = "phone";
+        content.removeAllViews();
+        content.addView(heading(Lang.s("التحكم والتحميل بالهاتف")));
+        content.addView(body(Lang.s("تعذّر بدء خادم التحكم؛ تأكد أن الرسيفر متصل بالواي فاي ثم أعد فتح هذه الشاشة.")));
+        content.addView(body(Lang.s("رابط التحميل: ") + DOWNLOAD_QR_URL));
+        try {
+            RemoteServer server = ensureRemoteServer();
+            server.ensureCredentials();
+            TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + server.pin(), 20, Ui.GOLD, true);
+            pinText.setGravity(Gravity.CENTER);
+            content.addView(pinText);
+        } catch (Throwable ignored) {}
+        Button retryBtn = Ui.button(this, Lang.s("إعادة المحاولة"), 13);
+        retryBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                remoteStartFailed = false;
+                show("phone", false);
+            }
+        });
+        content.addView(retryBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+    }
+    private void showInner(String screen, boolean push) {
         // Leaving the phone screen before any phone paired stops the
         // remote server, unless the link is kept enabled; once paired
         // (or enabled) it stays active until explicit stop / exit /
@@ -681,6 +955,10 @@ public class MainActivity extends Activity {
         gridGen++; // cancels pending list batches (TV + phone)
         if (push && !screen.equals(currentScreen)) history.add(currentScreen);
         currentScreen = screen;
+        if (!"player".equals(screen)) exitPlayerFullscreen();
+        applyPlaybackUiMode();
+        ui.removeCallbacks(redimRunnable);
+        applyDim();
         if (liveFullscreen) exitLiveFullscreen();
         content.removeAllViews();
         scroll.scrollTo(0, 0);
@@ -709,15 +987,35 @@ public class MainActivity extends Activity {
         else if ("city".equals(screen)) screenCity("");
         else if ("reading".equals(screen)) screenReading(selectedSurah);
         else if ("reciterSurahs".equals(screen)) screenReciterSurahs(selectedRecitation);
-        else if ("player".equals(screen)) screenPlayer();
+        else if ("player".equals(screen)) {
+            // Player screen must never close the app seconds after
+            // playback starts: fallback keeps the audio playing.
+            try { screenPlayer(); }
+            catch (Throwable t) {
+                try {
+                    content.removeAllViews();
+                    content.addView(heading(Lang.s("القرآن")));
+                    content.addView(body(Lang.s("الصوت يعمل. تعذّر عرض شاشة المشغّل كاملة على هذا الجهاز.")));
+                    Button pp = Ui.button(this, Player.isPlaying()
+                            ? Lang.t(this, "pause") : Lang.t(this, "play"), 14);
+                    pp.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            try { Player.toggle(); } catch (Throwable ignored) {}
+                            show("player", false);
+                        }
+                    });
+                    content.addView(pp);
+                } catch (Throwable ignored) {}
+            }
+        }
         else if ("ramadan".equals(screen)) screenRamadan();
         else if ("adhkar".equals(screen)) screenAdhkar();
         else if ("adhkarCategory".equals(screen)) screenAdhkarCategory(adhkarCategory);
         else if ("hisn".equals(screen)) screenHisn("");
         else if ("hisnChapter".equals(screen)) screenHisnChapter();
         else if ("live".equals(screen)) screenLive();
-        refreshPlayerBar();
-        updateHeader();
+        try { refreshPlayerBar(); } catch (Throwable ignored) {}
+        try { updateHeader(); } catch (Throwable ignored) {}
         if ("home".equals(screen)) {
             // v1.10.8: every return to the main interface re-checks
             // for a new release (1-minute anti-hammer gap) and shows
@@ -781,6 +1079,14 @@ public class MainActivity extends Activity {
         return false;
     }
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (event.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+            boolean wasDim = wakeFromDim();
+            if (playerFsOverlay != null && playerFsControls != null) {
+                boolean wasHidden = playerFsControls.getVisibility() != View.VISIBLE;
+                showPlayerFsControls();
+                if (wasHidden || wasDim) return true;
+            } else if (wasDim) return true; // first tap only wakes
+        }
         if (liveFullscreen && liveExitFsBtn != null
                 && event.getAction() == android.view.MotionEvent.ACTION_DOWN) {
             boolean wasHidden = liveExitFsBtn.getVisibility() != View.VISIBLE;
@@ -790,6 +1096,23 @@ public class MainActivity extends Activity {
         return super.dispatchTouchEvent(event);
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN
+                && event.getKeyCode() != KeyEvent.KEYCODE_BACK
+                && event.getKeyCode() != KeyEvent.KEYCODE_ESCAPE) {
+            int kc0 = event.getKeyCode();
+            boolean pass0 = kc0 == KeyEvent.KEYCODE_VOLUME_UP
+                    || kc0 == KeyEvent.KEYCODE_VOLUME_DOWN
+                    || kc0 == KeyEvent.KEYCODE_VOLUME_MUTE
+                    || kc0 == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                    || kc0 == KeyEvent.KEYCODE_MEDIA_PLAY
+                    || kc0 == KeyEvent.KEYCODE_MEDIA_PAUSE;
+            boolean wasDim = wakeFromDim();
+            if (playerFsOverlay != null && playerFsControls != null) {
+                boolean wasHidden = playerFsControls.getVisibility() != View.VISIBLE;
+                showPlayerFsControls();
+                if ((wasHidden || wasDim) && !pass0) return true;
+            } else if (wasDim && !pass0) return true; // first key only wakes
+        }
         if (liveFullscreen && liveExitFsBtn != null
                 && event.getAction() == KeyEvent.ACTION_DOWN
                 && event.getKeyCode() != KeyEvent.KEYCODE_BACK
@@ -833,6 +1156,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (playerFsOverlay != null) { exitPlayerFullscreen(); return; }
         if (liveFullscreen) { exitLiveFullscreen(); return; }
         if (exitDialog != null && exitDialog.isShowing()) {
             exitDialog.dismiss();
@@ -1042,22 +1366,40 @@ public class MainActivity extends Activity {
         return p;
     }
     private Button cardButton(String title, String sub, View.OnClickListener click) {
+        return cardButton(title, sub, click, false);
+    }
+    /** Surah cards (v1.10.12, Ali's photo): 8 narrow columns made
+     *  name + sub-line crowd the pointed plaque and clip. Smaller
+     *  proportional type and a safe inset keep all writing inside
+     *  the shape; columns and surah order unchanged. */
+    private Button surahCardButton(String title, String sub, View.OnClickListener click) {
+        return cardButton(title, sub, click, true);
+    }
+    private Button cardButton(String title, String sub, View.OnClickListener click,
+                              boolean surahCard) {
         // v1.10.11 (Ali's receiver photo): the lower line ran over the
         // pointed plaque ends and side rosettes. Sub-line is now ~26%
         // smaller and the text area is inset past the points/rosettes
         // (plaque point is up to 20dp) so all writing stays inside the
         // shape, title size unchanged, nothing clipped.
         Button b;
+        float baseSp = surahCard ? (phoneMode ? 11f : 10.5f)
+                : (phoneMode ? 13 : 12.5f);
         if (sub == null || sub.isEmpty()) {
-            b = Ui.button(this, title, phoneMode ? 13 : 12.5f);
+            b = Ui.button(this, title, baseSp);
         } else {
             SpannableStringBuilder sb = new SpannableStringBuilder(title + "\n" + sub);
-            sb.setSpan(new RelativeSizeSpan(0.74f), title.length() + 1, sb.length(),
+            sb.setSpan(new RelativeSizeSpan(surahCard ? 0.78f : 0.74f),
+                    title.length() + 1, sb.length(),
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-            b = Ui.button(this, "", phoneMode ? 13 : 12.5f);
+            b = Ui.button(this, "", baseSp);
             b.setText(sb);
         }
-        int side = Ui.dp(this, phoneMode ? 27 : 31);
+        b.setSingleLine(false);
+        b.setMaxLines(2);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        int side = Ui.dp(this, surahCard ? (phoneMode ? 20 : 22)
+                : (phoneMode ? 27 : 31));
         b.setPadding(side, b.getPaddingTop(), side, b.getPaddingBottom());
         b.setGravity(Gravity.CENTER);
         b.setOnClickListener(click);
@@ -1352,7 +1694,7 @@ public class MainActivity extends Activity {
         java.util.List<View> items = new ArrayList<>();
         for (int i = 1; i <= 114; i++) {
             final int n = i;
-            items.add(cardButton(n + ". " + Lang.surahName(n),
+            items.add(surahCardButton(n + ". " + Lang.surahName(n),
                     Data.AYAH_COUNTS[n - 1] + Lang.s(" آية - ") + Data.revelationName(n),
                     new View.OnClickListener() {
                         @Override public void onClick(View v) { selectedSurah = n; show("reading", true); }
@@ -1391,10 +1733,25 @@ public class MainActivity extends Activity {
         choose.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { show("reciters", true); }
         });
+        final Button dimBtn = Ui.button(this, Lang.s("تعتيم") + ": "
+                + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 13);
+        dimBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean now = !Prefs.readingDimOn(MainActivity.this);
+                Prefs.setBool(MainActivity.this, "reading_dim_on", now);
+                dimBtn.setText(Lang.s("تعتيم") + ": "
+                        + (now ? Lang.s("مفعّل") : Lang.s("معطّل")));
+                ui.removeCallbacks(redimRunnable);
+                if (now) ui.postDelayed(redimRunnable, 4000);
+                else applyDim();
+            }
+        });
         row.addView(listen, stackLp(Ui.dp(this, 6)));
         row.addView(choose, stackLp(Ui.dp(this, 6)));
         row.addView(fav, stackLp(Ui.dp(this, 6)));
+        row.addView(dimBtn, stackLp(Ui.dp(this, 6)));
         content.addView(row);
+        applyDim();
 
         final TextView textView = Ui.text(this, Lang.s("جارٍ تحميل نص السورة..."), phoneMode ? 19 : 21, Ui.TEXT, false);
         Fonts.applyQuran(textView);
@@ -1508,7 +1865,7 @@ public class MainActivity extends Activity {
         GridLayout g = grid(8);
         java.util.List<View> items = new ArrayList<>();
         for (final Integer n : r.surahs) {
-            items.add(cardButton(n + ". " + Lang.surahName(n),
+            items.add(surahCardButton(n + ". " + Lang.surahName(n),
                     Data.AYAH_COUNTS[n - 1] + Lang.s(" آية"), new View.OnClickListener() {
                         @Override public void onClick(View v) {
                             playWithResume(r, n);
@@ -1619,6 +1976,35 @@ public class MainActivity extends Activity {
             panel.addView(row);
         }
 
+        LinearLayout row2 = Ui.row(this);
+        final Button dimBtn = Ui.button(this, Lang.s("تعتيم") + ": "
+                + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 12);
+        dimBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean now = !Prefs.readingDimOn(MainActivity.this);
+                Prefs.setBool(MainActivity.this, "reading_dim_on", now);
+                dimBtn.setText(Lang.s("تعتيم") + ": "
+                        + (now ? Lang.s("مفعّل") : Lang.s("معطّل")));
+                ui.removeCallbacks(redimRunnable);
+                if (now) ui.postDelayed(redimRunnable, 4000);
+                else applyDim();
+            }
+        });
+        final Button fsBtn = Ui.button(this, Lang.s("ملء الشاشة") + ": "
+                + (Prefs.playerFullscreenOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 12);
+        fsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean now = !Prefs.playerFullscreenOn(MainActivity.this);
+                Prefs.setBool(MainActivity.this, "player_fullscreen_on", now);
+                fsBtn.setText(Lang.s("ملء الشاشة") + ": "
+                        + (now ? Lang.s("مفعّل") : Lang.s("معطّل")));
+                if (now) enterPlayerFullscreen();
+            }
+        });
+        row2.addView(dimBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+        row2.addView(fsBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+        panel.addView(row2);
+
         trackStatus = muted(Lang.s("جارٍ تحميل نص السورة وتوقيتات الكلمات..."));
         panel.addView(trackStatus);
         FrameLayout ayahFrame = new FrameLayout(this);
@@ -1656,9 +2042,18 @@ public class MainActivity extends Activity {
         loadTracking(r, surah);
         startTrackPolling();
         refreshPlayerScreen();
+        applyDim();
+        if (Prefs.playerFullscreenOn(this)) {
+            ui.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if ("player".equals(currentScreen)) enterPlayerFullscreen();
+                }
+            }, 350);
+        }
     }
     private void refreshPlayerScreen() {
         if (!"player".equals(currentScreen)) return;
+        applyPlaybackUiMode();
         Api.Recitation cr = Player.recitation();
         int cs = Player.surah();
         if (cr != null && cs > 0 && trackText != null
@@ -1689,74 +2084,107 @@ public class MainActivity extends Activity {
     }
 
     private void loadTracking(final Api.Recitation r, final int surah) {
-        final String key = r.code + "|" + surah;
-        trackKey = key;
-        trackSurah = surah;
-        trackWords = null; trackTimings = null; lastTrackIndex = -2;
-        shownAyah = -1; shownWord = -1;
-        if (trackStatus != null) trackStatus.setText(Lang.s("جارٍ تحميل نص السورة وتوقيتات الكلمات..."));
-        if (trackText != null) trackText.setText("");
-        io.execute(new Runnable() {
-            @Override public void run() {
-                List<Api.Word> words = null;
-                List<Api.Timing> timings = null;
-                boolean wordLevel = false;
-                String note = null;
-                try { words = Api.surahWords(MainActivity.this, surah); } catch (Exception ignored) {}
-                if (words == null || words.isEmpty()) {
-                    // fallback: split Uthmani verse text into words
+        // v1.10.12: fully guarded — a tracking failure must never
+        // close the app during playback, and a stale load (user
+        // already moved to another surah/reciter) is abandoned at
+        // the START of each fetch stage instead of doing all the
+        // network/parse work and only then being discarded.
+        try {
+            final String key = r.code + "|" + surah;
+            trackKey = key;
+            trackSurah = surah;
+            trackWords = null; trackWordsByAyah = null; trackTimings = null;
+            lastTrackIndex = -2;
+            shownAyah = -1; shownWord = -1; lastMiniAyah = -1;
+            if (trackStatus != null) trackStatus.setText(Lang.s("جارٍ تحميل نص السورة وتوقيتات الكلمات..."));
+            if (trackText != null) trackText.setText("");
+            io.execute(new Runnable() {
+                @Override public void run() {
                     try {
-                        List<String> verses = Api.surahText(MainActivity.this, surah);
-                        words = new ArrayList<>();
-                        for (int i = 0; i < verses.size(); i++) {
-                            String[] parts = verses.get(i).trim().split("\\s+");
-                            for (int j = 0; j < parts.length; j++) {
-                                Api.Word w = new Api.Word();
-                                w.ayah = i + 1; w.position = j + 1; w.text = parts[j];
-                                words.add(w);
+                        if (!key.equals(trackKey)) return; // stale before any work
+                        List<Api.Word> words = null;
+                        List<Api.Timing> timings = null;
+                        boolean wordLevel = false;
+                        String note = null;
+                        try { words = Api.surahWords(MainActivity.this, surah); }
+                        catch (Throwable ignored) {}
+                        if (!key.equals(trackKey)) return;
+                        if (words == null || words.isEmpty()) {
+                            // fallback: split Uthmani verse text into words
+                            try {
+                                List<String> verses = Api.surahText(MainActivity.this, surah);
+                                words = new ArrayList<>();
+                                for (int i = 0; i < verses.size(); i++) {
+                                    String[] parts = verses.get(i).trim().split("\\s+");
+                                    for (int j = 0; j < parts.length; j++) {
+                                        Api.Word w = new Api.Word();
+                                        w.ayah = i + 1; w.position = j + 1; w.text = parts[j];
+                                        words.add(w);
+                                    }
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                        if (!key.equals(trackKey)) return;
+                        try {
+                            timings = Api.wordTimings(MainActivity.this, r.code, surah);
+                            if (timings != null && !timings.isEmpty()) wordLevel = true; else timings = null;
+                        } catch (Throwable ignored) { timings = null; }
+                        if (!key.equals(trackKey)) return;
+                        if (timings == null) {
+                            try {
+                                timings = Api.ayahTimings(MainActivity.this, r.code, surah);
+                                if (timings != null && timings.isEmpty()) timings = null;
+                            } catch (Throwable ignored) { timings = null; }
+                            if (timings != null) note = Lang.s("تظهر الآية الحالية فقط وتُستبدل مع انتقال القارئ (توقيت الكلمات غير متوفر لهذه التلاوة)");
+                        }
+                        if (timings == null) note = Lang.s("تتبّع الكلمات غير متوفر لهذه التلاوة - تظهر الآية الأولى فقط دون مزامنة");
+                        java.util.List<String> translations = null;
+                        int trId = Lang.translationId(MainActivity.this);
+                        if (trId > 0 && key.equals(trackKey)) {
+                            try { translations = Api.surahTranslation(MainActivity.this, surah, trId); }
+                            catch (Throwable ignored) {}
+                        }
+                        if (!key.equals(trackKey)) return;
+                        // Index words by ayah once, off the UI thread.
+                        java.util.Map<Integer, List<Api.Word>> byAyah = null;
+                        if (words != null && !words.isEmpty()) {
+                            byAyah = new java.util.HashMap<>();
+                            for (Api.Word w : words) {
+                                List<Api.Word> l = byAyah.get(w.ayah);
+                                if (l == null) { l = new ArrayList<>(); byAyah.put(w.ayah, l); }
+                                l.add(w);
                             }
                         }
-                    } catch (Exception ignored) {}
+                        final java.util.List<String> fTrans = translations;
+                        final List<Api.Word> fWords = words;
+                        final java.util.Map<Integer, List<Api.Word>> fByAyah = byAyah;
+                        final List<Api.Timing> fTimings = timings;
+                        final boolean fWordLevel = wordLevel;
+                        final String fNote = note;
+                        ui.post(new Runnable() {
+                            @Override public void run() {
+                                try {
+                                    if (!key.equals(trackKey)) return;
+                                    trackWords = fWords;
+                                    trackWordsByAyah = fByAyah;
+                                    trackTimings = fTimings;
+                                    trackWordLevel = fWordLevel;
+                                    transList = fTrans; transSurah = surah;
+                                    lastTrackIndex = -2; shownAyah = -1; shownWord = -1;
+                                    lastMiniAyah = -1;
+                                    if (trackStatus != null) {
+                                        trackStatus.setText(fNote != null ? fNote
+                                                : Lang.s("الآية الحالية فقط: الكلمة المضيئة بالذهبي هي ما يُقرأ الآن"));
+                                    }
+                                    renderCurrentAyah(firstTrackAyah(), 0);
+                                    updateHighlight();
+                                } catch (Throwable ignored) {}
+                            }
+                        });
+                    } catch (Throwable ignored) {}
                 }
-                try {
-                    timings = Api.wordTimings(MainActivity.this, r.code, surah);
-                    if (timings != null && !timings.isEmpty()) wordLevel = true; else timings = null;
-                } catch (Exception ignored) { timings = null; }
-                if (timings == null) {
-                    try {
-                        timings = Api.ayahTimings(MainActivity.this, r.code, surah);
-                        if (timings != null && timings.isEmpty()) timings = null;
-                    } catch (Exception ignored) { timings = null; }
-                    if (timings != null) note = Lang.s("تظهر الآية الحالية فقط وتُستبدل مع انتقال القارئ (توقيت الكلمات غير متوفر لهذه التلاوة)");
-                }
-                if (timings == null) note = Lang.s("تتبّع الكلمات غير متوفر لهذه التلاوة - تظهر الآية الأولى فقط دون مزامنة");
-                java.util.List<String> translations = null;
-                int trId = Lang.translationId(MainActivity.this);
-                if (trId > 0) {
-                    try { translations = Api.surahTranslation(MainActivity.this, surah, trId); }
-                    catch (Exception ignored) {}
-                }
-                final java.util.List<String> fTrans = translations;
-                final List<Api.Word> fWords = words;
-                final List<Api.Timing> fTimings = timings;
-                final boolean fWordLevel = wordLevel;
-                final String fNote = note;
-                ui.post(new Runnable() {
-                    @Override public void run() {
-                        if (!key.equals(trackKey)) return;
-                        trackWords = fWords; trackTimings = fTimings; trackWordLevel = fWordLevel;
-                        transList = fTrans; transSurah = surah;
-                        lastTrackIndex = -2; shownAyah = -1; shownWord = -1;
-                        if (trackStatus != null) {
-                            trackStatus.setText(fNote != null ? fNote
-                                    : Lang.s("الآية الحالية فقط: الكلمة المضيئة بالذهبي هي ما يُقرأ الآن"));
-                        }
-                        renderCurrentAyah(firstTrackAyah(), 0);
-                        updateHighlight();
-                    }
-                });
-            }
-        });
+            });
+        } catch (Throwable ignored) {}
     }
 
     private int firstTrackAyah() {
@@ -1766,6 +2194,10 @@ public class MainActivity extends Activity {
 
     /** Show ONLY one ayah in the tracking box, highlighting the current word. */
     private void renderCurrentAyah(int ayah, int wordPosition) {
+        try { renderCurrentAyahInner(ayah, wordPosition); }
+        catch (Throwable ignored) {}
+    }
+    private void renderCurrentAyahInner(int ayah, int wordPosition) {
         if (trackText == null) return;
         if (ayah == shownAyah && wordPosition == shownWord) return;
         shownAyah = ayah; shownWord = wordPosition; shownWordOffset = -1;
@@ -1786,11 +2218,15 @@ public class MainActivity extends Activity {
             trackText.setText(Lang.s("تعذّر تحميل نص السورة. تحقق من اتصال الإنترنت."));
             return;
         }
-        List<Api.Word> words = new ArrayList<>();
-        for (Api.Word w : trackWords) if (w.ayah == ayah) words.add(w);
-        if (words.isEmpty()) { // timing ayah not in text (e.g. intro): show first ayah
-            shownAyah = -1;
-            renderCurrentAyah(firstTrackAyah(), 0);
+        List<Api.Word> words = trackWordsByAyah != null
+                ? trackWordsByAyah.get(ayah) : null;
+        if (words == null || words.isEmpty()) {
+            // timing ayah not in text (e.g. intro): show first ayah
+            int first = firstTrackAyah();
+            if (ayah != first) {
+                shownAyah = -1;
+                renderCurrentAyahInner(first, 0);
+            }
             return;
         }
         // Smaller type for long ayahs so they fit/scroll elegantly in the box.
@@ -1819,6 +2255,18 @@ public class MainActivity extends Activity {
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         trackText.setText(ssb);
+        if (playerFsOverlay != null && playerFsText != null) {
+            float fsp = words.size() <= 12 ? 46f : words.size() <= 30 ? 38f
+                    : words.size() <= 65 ? 30f : 25f;
+            if (phoneMode) fsp -= 12f;
+            playerFsText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, fsp);
+            playerFsText.setText(ssb);
+            if (playerFsLabel != null) playerFsLabel.setText(
+                    Lang.s("سورة ") + Lang.surahName(Math.max(1, trackSurah))
+                    + Lang.s(" - الآية ") + ayah);
+            if (playerFsTrans != null && translationText != null)
+                playerFsTrans.setText(translationText.getText());
+        }
         // Keep the illuminated word visible inside the fixed-height box.
         if (trackScroll != null) {
             trackScroll.post(new Runnable() {
@@ -1841,21 +2289,23 @@ public class MainActivity extends Activity {
     }
 
     private void updateHighlight() {
-        if (trackText == null || trackWords == null || trackWords.isEmpty()) return;
-        if (trackTimings == null || trackTimings.isEmpty()) {
-            renderCurrentAyah(firstTrackAyah(), 0);
-            return;
-        }
-        int pos = Player.position();
-        int idx = Api.timingIndexAt(trackTimings, pos);
-        if (idx == lastTrackIndex && shownAyah > 0) return;
-        lastTrackIndex = idx;
-        if (idx < 0) { // before first timed ayah (intro/basmala): show first ayah
-            renderCurrentAyah(firstTrackAyah(), 0);
-            return;
-        }
-        Api.Timing t = trackTimings.get(idx);
-        renderCurrentAyah(t.ayah, trackWordLevel ? t.word : 0);
+        try {
+            if (trackText == null || trackWords == null || trackWords.isEmpty()) return;
+            if (trackTimings == null || trackTimings.isEmpty()) {
+                renderCurrentAyah(firstTrackAyah(), 0);
+                return;
+            }
+            int pos = Player.position();
+            int idx = Api.timingIndexAt(trackTimings, pos);
+            if (idx == lastTrackIndex && shownAyah > 0) return;
+            lastTrackIndex = idx;
+            if (idx < 0) { // before first timed ayah (intro/basmala): show first ayah
+                renderCurrentAyah(firstTrackAyah(), 0);
+                return;
+            }
+            Api.Timing t = trackTimings.get(idx);
+            renderCurrentAyah(t.ayah, trackWordLevel ? t.word : 0);
+        } catch (Throwable ignored) {}
     }
 
     private String fmtTime(int ms) {
@@ -1919,20 +2369,37 @@ public class MainActivity extends Activity {
         playerBar.addView(close, Ui.weightLp(0.8f, Ui.dp(this, 2)));
     }
 
+    /** Ayah currently being recited, from timings (mini-player). */
+    private int currentTrackAyah() {
+        try {
+            if (trackTimings != null && !trackTimings.isEmpty()) {
+                int idx = Api.timingIndexAt(trackTimings, Player.position());
+                if (idx >= 0) return trackTimings.get(idx).ayah;
+            }
+        } catch (Throwable ignored) {}
+        return firstTrackAyah();
+    }
+
     /** Plain text of the ayah currently being recited (mini-player). */
     private String currentAyahPlainText() {
-        if (trackWords == null || trackWords.isEmpty()) return Lang.s("جارٍ تتبّع الآية...");
-        int ayah = firstTrackAyah();
-        if (trackTimings != null && !trackTimings.isEmpty()) {
-            int idx = Api.timingIndexAt(trackTimings, Player.position());
-            if (idx >= 0) ayah = trackTimings.get(idx).ayah;
+        try {
+            if (trackWords == null || trackWords.isEmpty()
+                    || trackWordsByAyah == null)
+                return Lang.s("جارٍ تتبّع الآية...");
+            int ayah = currentTrackAyah();
+            List<Api.Word> words = trackWordsByAyah.get(ayah);
+            if (words == null || words.isEmpty())
+                return Lang.s("جارٍ تتبّع الآية...");
+            StringBuilder sb = new StringBuilder();
+            for (Api.Word w : words) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(w.text);
+            }
+            return sb.length() > 0 ? sb.toString() + " ﴿" + ayah + "﴾"
+                    : Lang.s("جارٍ تتبّع الآية...");
+        } catch (Throwable ignored) {
+            return Lang.s("جارٍ تتبّع الآية...");
         }
-        StringBuilder sb = new StringBuilder();
-        for (Api.Word w : trackWords) if (w.ayah == ayah) {
-            if (sb.length() > 0) sb.append(' ');
-            sb.append(w.text);
-        }
-        return sb.length() > 0 ? sb.toString() + " ﴿" + ayah + "﴾" : Lang.s("جارٍ تتبّع الآية...");
     }
 
     // ---------- live broadcast (v1.8) ----------
@@ -2421,7 +2888,7 @@ public class MainActivity extends Activity {
             if (Api.normalize(Data.SURAH_NAMES[i - 1]).contains(q) || Api.normalize(Lang.surahName(i)).contains(q) || String.valueOf(i).equals(query)) {
                 any = true;
                 final int n = i;
-                results.addView(cardButton(n + ". " + Lang.surahName(n), Data.AYAH_COUNTS[n - 1] + Lang.s(" آية"),
+                results.addView(surahCardButton(n + ". " + Lang.surahName(n), Data.AYAH_COUNTS[n - 1] + Lang.s(" آية"),
                         new View.OnClickListener() {
                             @Override public void onClick(View v) { selectedSurah = n; show("reading", true); }
                         }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 48), Ui.dp(this, 5)));
@@ -3001,11 +3468,13 @@ public class MainActivity extends Activity {
         });
     }
 
-    private Button toggleButton(String label, boolean value, final String prefKey) {
+    private Button toggleButton(final String label, boolean value, final String prefKey) {
+        final boolean[] state = {value};
         final Button b = Ui.button(this, label + ": " + (value ? Lang.s("مفعّل") : Lang.s("معطّل")), 13);
         b.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                boolean now = !Prefs.sp(MainActivity.this).getBoolean(prefKey, true);
+                boolean now = !state[0];
+                state[0] = now;
                 Prefs.setBool(MainActivity.this, prefKey, now);
                 b.setText(label + ": " + (now ? Lang.s("مفعّل") : Lang.s("معطّل")));
                 Scheduler.scheduleAll(MainActivity.this);
@@ -3055,12 +3524,17 @@ public class MainActivity extends Activity {
     private static final String DOWNLOAD_QR_URL =
             "https://github.com/xconnapps/xconn-/releases/latest/download/XconnNoorQuranTV.apk";
 
-    private ImageView qrImage(String content, int sizeDp) {
-        ImageView iv = new ImageView(this);
-        Bitmap bmp = null;
-        try { bmp = QrCodes.bitmap(content, Ui.dp(this, sizeDp)); }
-        catch (Throwable ignored) { bmp = null; }
-        if (bmp != null) iv.setImageBitmap(bmp);
+    /**
+     * QR panel generated OFF the UI thread (v1.10.12): ZXing
+     * encoding + bitmap allocation on the main thread of a weak,
+     * memory-pressured receiver could stall/kill the app when the
+     * QR screen opened. The panel appears immediately; if
+     * generation fails, the written link/code shows instead.
+     */
+    private View qrPanel(final String content, int sizeDp, final String fallbackText) {
+        LinearLayout holder = Ui.column(this);
+        holder.setGravity(Gravity.CENTER_HORIZONTAL);
+        final ImageView iv = new ImageView(this);
         iv.setBackgroundColor(Color.WHITE);
         iv.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
         iv.setContentDescription(Lang.s("باركود"));
@@ -3069,7 +3543,39 @@ public class MainActivity extends Activity {
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         lp.setMargins(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
         iv.setLayoutParams(lp);
-        return iv;
+        holder.addView(iv);
+        final TextView fallback = body(fallbackText);
+        fallback.setGravity(Gravity.CENTER);
+        fallback.setVisibility(View.GONE);
+        holder.addView(fallback);
+        final int sizePx = Ui.dp(this, sizeDp);
+        try {
+            io.execute(new Runnable() {
+                @Override public void run() {
+                    Bitmap bmp = null;
+                    try { bmp = QrCodes.bitmap(content, sizePx); }
+                    catch (Throwable ignored) { bmp = null; }
+                    final Bitmap fBmp = bmp;
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            try {
+                                if (fBmp != null) iv.setImageBitmap(fBmp);
+                                else {
+                                    iv.setVisibility(View.GONE);
+                                    fallback.setText(Lang.s("تعذّر توليد الباركود؛ استخدم الرابط أو الرمز المكتوب بدلًا منه.")
+                                            + "\n" + fallbackText);
+                                    fallback.setVisibility(View.VISIBLE);
+                                }
+                            } catch (Throwable ignored) {}
+                        }
+                    });
+                }
+            });
+        } catch (Throwable t) {
+            iv.setVisibility(View.GONE);
+            fallback.setVisibility(View.VISIBLE);
+        }
+        return holder;
     }
 
     private RemoteServer ensureRemoteServer() {
@@ -3122,6 +3628,7 @@ public class MainActivity extends Activity {
                 final boolean started = ok;
                 ui.post(new Runnable() {
                     @Override public void run() {
+                      try {
                         remoteStartInFlight = false;
                         remoteStartFailed = !started;
                         if (started) {
@@ -3137,12 +3644,16 @@ public class MainActivity extends Activity {
                         }
                         if (refreshPhoneScreen && "phone".equals(currentScreen))
                             show("phone", false);
+                      } catch (Throwable ignored) {
+                        remoteStartInFlight = false;
+                      }
                     }
                 });
             }
         }, "xconn-remote-start");
         t.setDaemon(true);
-        t.start();
+        try { t.start(); }
+        catch (Throwable e) { remoteStartInFlight = false; remoteStartFailed = true; }
     }
 
     /** Playback state for the paired phone app (v1.10.4 local link). */
@@ -3266,10 +3777,14 @@ public class MainActivity extends Activity {
         TextView dlTitle = Ui.text(this, Lang.s("تحميل التطبيق على الهاتف"), 14, Ui.GOLD, true);
         dlTitle.setGravity(Gravity.CENTER);
         dl.addView(dlTitle);
-        dl.addView(qrImage(DOWNLOAD_QR_URL, phoneMode ? 176 : 240));
+        dl.addView(qrPanel(DOWNLOAD_QR_URL, phoneMode ? 176 : 240,
+                Lang.s("رابط التحميل: ") + DOWNLOAD_QR_URL));
         TextView dlText = body(Lang.s("امسح الباركود بكاميرا هاتفك لتحميل أحدث نسخة من التطبيق على هاتف أندرويد مباشرة، ثم ثبّتها."));
         dlText.setGravity(Gravity.CENTER);
         dl.addView(dlText);
+        TextView dlUrl = muted(Lang.s("رابط التحميل: ") + DOWNLOAD_QR_URL);
+        dlUrl.setGravity(Gravity.CENTER);
+        dl.addView(dlUrl);
         row.addView(dl, stackLp(Ui.dp(this, 4)));
         // Pairing / remote panel
         LinearLayout rc = Ui.panel(this, false);
@@ -3277,7 +3792,8 @@ public class MainActivity extends Activity {
         rcTitle.setGravity(Gravity.CENTER);
         rc.addView(rcTitle);
         if (started) {
-            rc.addView(qrImage(server.pairingUrl(), phoneMode ? 176 : 240));
+            rc.addView(qrPanel(server.pairingUrl(), phoneMode ? 176 : 240,
+                    server.manualUrl() + "  PIN: " + server.pin()));
             TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + server.pin(), 20, Ui.GOLD, true);
             pinText.setGravity(Gravity.CENTER);
             rc.addView(pinText);
@@ -3868,6 +4384,10 @@ public class MainActivity extends Activity {
         content.addView(toggleButton(Lang.s("آيات الأدعية والخير والتفاؤل في النوافذ"), Prefs.verseDuaPopupOn(this), "verse_dua_popup_on"),
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         content.addView(toggleButton(Lang.s("النافذة المصغّرة لتتبّع الآية أثناء التصفح"), Prefs.miniPlayerOn(this), "mini_player_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(toggleButton(Lang.s("تعتيم الشاشة أثناء القراءة والتشغيل"), Prefs.readingDimOn(this), "reading_dim_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(toggleButton(Lang.s("ملء الشاشة لتتبّع الآية"), Prefs.playerFullscreenOn(this), "player_fullscreen_on"),
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         content.addView(heading(Lang.s("تنبيهات مكة والمدينة والبث المباشر")));
         content.addView(toggleButton(Lang.s("تذكير بوقت الصلاة في مكة المكرمة (ثابت)"), Prefs.makkahOn(this), "makkah_on"),

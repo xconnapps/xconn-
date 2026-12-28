@@ -53,12 +53,20 @@ public final class RemoteServer {
 
     private final Listener listener;
     private final SecureRandom random = new SecureRandom();
-    private ServerSocket socket;
+    private volatile ServerSocket socket;
     private Thread thread;
     private volatile boolean running = false;
-    private String token = "";
-    private String pin = "";
-    private String localIp = "";
+    private volatile String token = "";
+    private volatile String pin = "";
+    private volatile String localIp = "";
+    // v1.10.12: start/stop/ensureCredentials used to be
+    // synchronized on the server itself, so the UI thread opening
+    // the QR screen could block behind a background start()
+    // (interface enumeration + bind) until the system killed the
+    // app. Locks are now narrow and never held across network I/O
+    // that the UI thread can wait on.
+    private final Object credLock = new Object();
+    private final Object startLock = new Object();
     private volatile long lastActivityMs = 0;
     private volatile String lastClientIp = "";
     private int pinFailures = 0;
@@ -76,9 +84,12 @@ public final class RemoteServer {
     }
 
     /** Generate token/PIN without touching the network (safe on any thread). */
-    public synchronized void ensureCredentials() {
-        if (token.isEmpty()) token = randomToken();
-        if (pin.isEmpty()) pin = String.format("%06d", random.nextInt(1000000));
+    public void ensureCredentials() {
+        if (!token.isEmpty() && !pin.isEmpty()) return;
+        synchronized (credLock) {
+            if (token.isEmpty()) token = randomToken();
+            if (pin.isEmpty()) pin = String.format("%06d", random.nextInt(1000000));
+        }
     }
 
     /**
@@ -89,22 +100,27 @@ public final class RemoteServer {
      * moment the phone-control screen opened (v1.10.10 fix).
      * Never throws: any failure returns false.
      */
-    public synchronized boolean start() {
+    public boolean start() {
         if (running) return true;
-        try {
-            localIp = detectLocalIp();
-            ensureCredentials();
-            pinFailures = 0;
-            pinLockedUntilMs = 0;
-            lastClientIp = "";
-            socket = new ServerSocket(PORT);
-        } catch (Throwable e) {
-            try { if (socket != null) socket.close(); } catch (Throwable ignored) {}
-            socket = null;
-            running = false;
-            return false;
+        synchronized (startLock) {
+            if (running) return true;
+            ServerSocket s = null;
+            try {
+                localIp = detectLocalIp();
+                ensureCredentials();
+                pinFailures = 0;
+                pinLockedUntilMs = 0;
+                lastClientIp = "";
+                s = new ServerSocket(PORT);
+                s.setReuseAddress(true);
+            } catch (Throwable e) {
+                try { if (s != null) s.close(); } catch (Throwable ignored) {}
+                running = false;
+                return false;
+            }
+            socket = s;
+            running = true;
         }
-        running = true;
         lastActivityMs = System.currentTimeMillis();
         thread = new Thread(new Runnable() {
             @Override public void run() { acceptLoop(); }
@@ -114,17 +130,19 @@ public final class RemoteServer {
         return true;
     }
 
-    /** Stop; clearCredentials=true also invalidates paired phones. */
-    public synchronized void stop(boolean clearCredentials) {
+    /** Stop; clearCredentials=true also invalidates paired phones.
+     *  Never blocks the caller (safe on the UI thread). */
+    public void stop(boolean clearCredentials) {
         running = false;
         if (clearCredentials) { token = ""; pin = ""; }
-        if (socket != null) {
-            try { socket.close(); } catch (IOException ignored) {}
-            socket = null;
+        ServerSocket s = socket;
+        socket = null;
+        if (s != null) {
+            try { s.close(); } catch (Throwable ignored) {}
         }
     }
 
-    public synchronized void stop() { stop(false); }
+    public void stop() { stop(false); }
 
     public boolean isRunning() { return running; }
     public String pin() { return pin; }
@@ -177,7 +195,9 @@ public final class RemoteServer {
     private void acceptLoop() {
         while (running) {
             try {
-                final Socket client = socket.accept();
+                ServerSocket ss = socket;
+                if (ss == null) break;
+                final Socket client = ss.accept();
                 // v1.10.11: cap concurrent client threads — unbounded
                 // thread-per-connection could exhaust a low-RAM box.
                 if (!clientSlots.tryAcquire()) {

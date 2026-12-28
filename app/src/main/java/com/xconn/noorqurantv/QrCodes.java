@@ -26,6 +26,11 @@ public final class QrCodes {
         try {
             Map<EncodeHintType, Object> hints = new EnumMap<>(EncodeHintType.class);
             hints.put(EncodeHintType.CHARACTER_SET, "UTF-8");
+            if (content == null || content.isEmpty()) return null;
+            // v1.10.12: cap the bitmap — a high-density receiver
+            // must not allocate an oversized QR image (OOM /
+            // too-large-bitmap draw failure on weak boxes).
+            sizePx = Math.max(96, Math.min(sizePx, 512));
             QRCode qr = Encoder.encode(content, ErrorCorrectionLevel.M, hints);
             ByteMatrix m = qr.getMatrix();
             int quiet = 4;
@@ -42,7 +47,7 @@ public final class QrCodes {
                     pixels[y * dim + x] = dark ? Color.BLACK : Color.WHITE;
                 }
             }
-            Bitmap bmp = Bitmap.createBitmap(dim, dim, Bitmap.Config.ARGB_8888);
+            Bitmap bmp = Bitmap.createBitmap(dim, dim, Bitmap.Config.RGB_565);
             bmp.setPixels(pixels, 0, dim, 0, 0, dim, dim);
             return bmp;
         } catch (Throwable e) {

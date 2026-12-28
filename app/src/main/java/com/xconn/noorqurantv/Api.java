@@ -135,12 +135,20 @@ public final class Api {
         }
     }
     private static String readFile(File f) throws Exception {
+        // v1.10.12: a corrupt/oversized cache file must never OOM
+        // the box during long playback (was: allocate f.length()).
+        if (f.length() > 8388608L) throw new Exception("cache file too large");
         FileInputStream fis = new FileInputStream(f);
-        byte[] buf = new byte[(int) f.length()];
-        int off = 0, n;
-        while ((n = fis.read(buf, off, buf.length - off)) > 0) off += n;
-        fis.close();
-        return new String(buf, 0, off, "UTF-8");
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = fis.read(buf)) > 0) {
+                out.write(buf, 0, n);
+                if (out.size() > 8388608) throw new Exception("cache file too large");
+            }
+            return new String(out.toByteArray(), "UTF-8");
+        } finally { try { fis.close(); } catch (Exception ignored) {} }
     }
 
     /** MP3Quran API v4 recitations catalogue (cached 24h). */
@@ -252,7 +260,7 @@ public final class Api {
                     word.ayah = ayah;
                     word.position = w.optInt("position", j + 1);
                     word.text = w.optString("text_uthmani", w.optString("text")).trim();
-                    if (!word.text.isEmpty()) out.add(word);
+                    if (!word.text.isEmpty() && out.size() < 20000) out.add(word);
                 }
             }
             JSONObject pg = root.optJSONObject("pagination");
@@ -276,7 +284,7 @@ public final class Api {
             Timing t = new Timing();
             t.ayah = a.optInt(0); t.word = a.optInt(1);
             t.startMs = a.optLong(2); t.endMs = a.optLong(3); t.occurrence = a.optInt(4, 1);
-            if (t.ayah > 0 && t.word > 0) out.add(t);
+            if (t.ayah > 0 && t.word > 0 && out.size() < 20000) out.add(t);
         }
         return out;
     }
@@ -294,7 +302,7 @@ public final class Api {
             Timing t = new Timing();
             t.ayah = a.optInt(0); t.word = 0;
             t.startMs = a.optLong(1); t.endMs = a.optLong(2);
-            if (t.ayah > 0) out.add(t);
+            if (t.ayah > 0 && out.size() < 20000) out.add(t);
         }
         return out;
     }

@@ -36,6 +36,8 @@ public class OrnateButton extends Button {
     private PathMeasure borderMeasure;
     private int borderKey = -1;
     private boolean ticking = false;
+    // v1.10.12: player screen while playing — focus frame ~7fps.
+    public static volatile boolean slowMode = false;
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             ticking = false;
@@ -54,7 +56,7 @@ public class OrnateButton extends Button {
     }
     private void updateTicker() {
         if (shouldAnimateFrame()) {
-            if (!ticking) { ticking = true; postDelayed(ticker, 50); }
+            if (!ticking) { ticking = true; postDelayed(ticker, slowMode ? 150 : 50); }
         } else if (ticking) { ticking = false; removeCallbacks(ticker); }
     }
     // v1.10.3 high-contrast focus: gold fill + near-black bold text.
