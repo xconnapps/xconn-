@@ -25,7 +25,8 @@ public final class LinkClient {
 
     /** Exchange the PIN shown on the TV for the pairing token. */
     public static String pair(String ip, String pin) throws LinkException {
-        String body = post(ip, "/api/pair", "pin=" + SyncData.enc(pin));
+        String body = post(ip, "/api/pair",
+                "pin=" + SyncData.enc(RemoteServer.normalizeDigits(pin)));
         String token = body.trim();
         if (token.isEmpty()) throw new LinkException(0, "empty token");
         return token;
@@ -46,6 +47,21 @@ public final class LinkClient {
         post(ip, "/cmd", "k=" + SyncData.enc(token) + "&a=" + SyncData.enc(action));
     }
 
+    /** Tolerate what a user actually types/pastes: Arabic-Indic
+     *  digits, spaces, an http:// prefix, a :port or a trailing
+     *  path — only the bare receiver IP is used. */
+    static String normalizeIp(String ip) {
+        String v = RemoteServer.normalizeDigits(ip == null ? "" : ip)
+                .replace(" ", "");
+        int scheme = v.indexOf("://");
+        if (scheme >= 0) v = v.substring(scheme + 3);
+        int slash = v.indexOf('/');
+        if (slash >= 0) v = v.substring(0, slash);
+        int colon = v.indexOf(':');
+        if (colon >= 0) v = v.substring(0, colon);
+        return v;
+    }
+
     private static String get(String ip, String path) throws LinkException {
         return request(ip, path, null);
     }
@@ -56,7 +72,7 @@ public final class LinkClient {
     private static String request(String ip, String path, String body) throws LinkException {
         HttpURLConnection conn = null;
         try {
-            URL url = new URL("http://" + ip.trim() + ":" + RemoteServer.PORT + path);
+            URL url = new URL("http://" + normalizeIp(ip) + ":" + RemoteServer.PORT + path);
             // LAN link: never route through a system proxy.
             conn = (HttpURLConnection) url.openConnection(java.net.Proxy.NO_PROXY);
             conn.setConnectTimeout(4000);

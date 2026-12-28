@@ -25,14 +25,18 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
+    <!-- Cleartext is required for the local phone-receiver link:
+         the phone app talks plain HTTP to the receiver's LAN
+         address (192.168.x.x:8899). With cleartext forbidden
+         Android 9+ blocks that connection outright and pairing
+         can never succeed. All internet sources use HTTPS. -->
     <application
         android:label="xconn نور القرآن"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:banner="@drawable/banner"
         android:supportsRtl="true"
-        android:usesCleartextTraffic="false"
-        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="true"
         android:theme="@style/AppTheme">
         <activity
             android:name=".MainActivity"

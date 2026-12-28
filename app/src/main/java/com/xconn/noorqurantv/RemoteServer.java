@@ -80,7 +80,7 @@ public final class RemoteServer {
     public RemoteServer(Listener listener, String savedToken, String savedPin) {
         this.listener = listener;
         this.token = savedToken == null ? "" : savedToken;
-        this.pin = savedPin == null ? "" : savedPin;
+        this.pin = normalizeDigits(savedPin == null ? "" : savedPin);
     }
 
     /** Generate token/PIN without touching the network (safe on any thread). */
@@ -88,7 +88,10 @@ public final class RemoteServer {
         if (!token.isEmpty() && !pin.isEmpty()) return;
         synchronized (credLock) {
             if (token.isEmpty()) token = randomToken();
-            if (pin.isEmpty()) pin = String.format("%06d", random.nextInt(1000000));
+            // Locale.US: PIN is always English digits 0-9, never
+            // Arabic-Indic, whatever the UI/device language (Ali).
+            if (pin.isEmpty()) pin = String.format(java.util.Locale.US,
+                    "%06d", random.nextInt(1000000));
         }
     }
 
@@ -277,7 +280,7 @@ public final class RemoteServer {
                 if (System.currentTimeMillis() < pinLockedUntilMs) {
                     status = 429;
                     response = "locked";
-                } else if (!pin.isEmpty() && pin.equals(params.get("pin"))) {
+                } else if (!pin.isEmpty() && pin.equals(normalizeDigits(params.get("pin")))) {
                     pinFailures = 0;
                     lastActivityMs = System.currentTimeMillis();
                     lastClientIp = clientIp;
@@ -335,7 +338,7 @@ public final class RemoteServer {
                 if (System.currentTimeMillis() < pinLockedUntilMs) {
                     status = 429;
                     response = pinPage(Lang.s("محاولات كثيرة خاطئة؛ انتظر دقيقة ثم حاول مجددًا"));
-                } else if (pin != null && !pin.isEmpty() && pin.equals(params.get("pin"))) {
+                } else if (pin != null && !pin.isEmpty() && pin.equals(normalizeDigits(params.get("pin")))) {
                     pinFailures = 0;
                     lastActivityMs = System.currentTimeMillis();
                     lastClientIp = clientIp;
@@ -377,6 +380,20 @@ public final class RemoteServer {
         } catch (Throwable ignored) {
             try { client.close(); } catch (Throwable ignored2) {}
         }
+    }
+
+    /** Accept English and Arabic-Indic digits alike on entry;
+     *  the PIN itself is always stored/shown as English 0-9. */
+    public static String normalizeDigits(String v) {
+        if (v == null) return "";
+        StringBuilder sb = new StringBuilder(v.length());
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (c >= '\u0660' && c <= '\u0669') c = (char) ('0' + c - '\u0660');
+            else if (c >= '\u06f0' && c <= '\u06f9') c = (char) ('0' + c - '\u06f0');
+            sb.append(c);
+        }
+        return sb.toString().trim();
     }
 
     private boolean tokenOk(String k) {

@@ -285,10 +285,15 @@ public class MainActivity extends Activity {
             show("adhkarCategory", false);
         } else if (!Prefs.cityConfirmed(this)) show("setup", false); else show("home", false);
         startClockTicker();
-        // v1.10.13: the phone-link server no longer auto-starts at
-        // launch (removed from the playback path as a suspect in
-        // the closing reports); it starts only when the user opens
-        // the phone-control screen.
+        // v1.10.13: the phone-link server does not auto-start at
+        // launch by default; it starts when the user opens the
+        // phone-control screen. v1.10.18: but when the user has
+        // explicitly enabled "keep phone link enabled", start it
+        // at launch as that option promises — otherwise the phone
+        // app cannot link after the receiver app is reopened.
+        try {
+            if (Prefs.linkServerEnabled(this)) startRemoteServerAsync(false);
+        } catch (Throwable ignored) {}
         // v1.10.8: automatic online update check at EVERY launch
         // (no 8-hour throttle anymore — that hid new releases until
         // the user checked manually in Settings). The dialog itself
@@ -979,7 +984,7 @@ public class MainActivity extends Activity {
         try {
             RemoteServer server = ensureRemoteServer();
             server.ensureCredentials();
-            TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + server.pin(), 20, Ui.GOLD, true);
+            TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + "\u2066" + server.pin() + "\u2069", 20, Ui.GOLD, true);
             pinText.setGravity(Gravity.CENTER);
             content.addView(pinText);
         } catch (Throwable ignored) {}
@@ -4119,23 +4124,23 @@ public class MainActivity extends Activity {
         rc.addView(rcTitle);
         if (started) {
             rc.addView(qrPanel(server.pairingUrl(), phoneMode ? 176 : 240,
-                    server.manualUrl() + "  PIN: " + server.pin()));
-            TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + server.pin(), 20, Ui.GOLD, true);
+                    server.manualUrl() + "  PIN: \u2066" + server.pin() + "\u2069"));
+            TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + "\u2066" + server.pin() + "\u2069", 20, Ui.GOLD, true);
             pinText.setGravity(Gravity.CENTER);
             rc.addView(pinText);
             TextView addr = body(Lang.s("امسح الباركود بهاتفك لفتح صفحة التحكم (أسهم، OK، رجوع، تشغيل/إيقاف، صوت، بحث) دون تثبيت أي تطبيق. أو افتح في متصفح الهاتف: ")
                     + server.manualUrl() + Lang.s(" وأدخل رمز PIN أعلاه.\n")
                     + Lang.s("لربط تطبيق الهاتف بهذه الشاشة (تتبّع الآية والمزامنة): افتح في تطبيق الهاتف الإعدادات ← الربط بالشاشة، وأدخل عنوان IP: ")
-                    + server.localIp() + Lang.s(" ورمز PIN أعلاه."));
+                    + "\u2066" + server.localIp() + "\u2069" + Lang.s(" ورمز PIN أعلاه."));
             addr.setGravity(Gravity.CENTER);
             rc.addView(addr);
             remoteStatusView = muted(server.lastClientIp().isEmpty()
-                    ? Lang.s("الحالة: بانتظار اقتران الهاتف — عنوان الرسيفر على الشبكة: ") + server.localIp()
+                    ? Lang.s("الحالة: بانتظار اقتران الهاتف — عنوان الرسيفر على الشبكة: ") + "\u2066" + server.localIp() + "\u2069"
                     : Lang.s("الحالة: متصل هاتف (") + server.lastClientIp() + ")");
             remoteStatusView.setGravity(Gravity.CENTER);
             rc.addView(remoteStatusView);
         } else if (starting) {
-            TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + server.pin(), 20, Ui.GOLD, true);
+            TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + "\u2066" + server.pin() + "\u2069", 20, Ui.GOLD, true);
             pinText.setGravity(Gravity.CENTER);
             rc.addView(pinText);
             remoteStatusView = body(Lang.s("جارٍ بدء خادم التحكم بالهاتف..."));
