@@ -76,9 +76,13 @@ public final class Ui {
         b.setElevation(phone ? 0 : dp(c, 2));
         if (!phone) b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override public void onFocusChange(View v, boolean focused) {
-                float scale = focused ? 1.02f : 1.0f;
-                v.animate().scaleX(scale).scaleY(scale).setDuration(120).start();
-                v.setElevation(dp(v.getContext(), focused ? 8 : 2));
+                // v1.10.14: focus landing (e.g. on «الرئيسية» while
+                // a surah plays) must never be able to close the app.
+                try {
+                    float scale = focused ? 1.02f : 1.0f;
+                    v.animate().scaleX(scale).scaleY(scale).setDuration(120).start();
+                    v.setElevation(dp(v.getContext(), focused ? 8 : 2));
+                } catch (Throwable ignored) {}
             }
         });
         return b;

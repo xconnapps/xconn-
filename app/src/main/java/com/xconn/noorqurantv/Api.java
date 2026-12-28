@@ -29,11 +29,29 @@ public final class Api {
             s += complete ? Lang.s(" - مصحف كامل") : " - " + surahs.size() + Lang.s(" سورة");
             return s;
         }
-        public String audioUrl(int surah) {
-            String file = audioPattern == null ? String.format("%03d.mp3", surah)
+        private String audioFile(int surah) {
+            return audioPattern == null ? String.format("%03d.mp3", surah)
                     : audioPattern.replace("{surah:03d}", String.format("%03d", surah))
                                   .replace("{surah}", String.valueOf(surah));
-            return audioBase + file;
+        }
+        /**
+         * v1.10.14 (Ali: audio never arrives, "تعذّر"): the catalogue's
+         * serverN.mp3quran.net bases now answer every file with a
+         * 301 redirect to cdn.mp3quran.net/audio/<code>/<file>
+         * (verified 2026-12-28: all sampled server bases 301; the
+         * CDN URL itself returns 206 audio/mpeg for 302 of 303
+         * recitations). Receiver MediaPlayer builds often refuse
+         * to follow redirects, so playback failed on the box while
+         * the same URL worked in a browser. Play the final CDN
+         * URL directly; the original base stays as a fallback.
+         */
+        public String audioUrl(int surah) {
+            if (code != null && code.contains("/") && !code.contains(".."))
+                return "https://cdn.mp3quran.net/audio/" + code + "/" + audioFile(surah);
+            return audioUrlOriginal(surah);
+        }
+        public String audioUrlOriginal(int surah) {
+            return audioBase + audioFile(surah);
         }
         public String serialize() {
             StringBuilder sb = new StringBuilder();

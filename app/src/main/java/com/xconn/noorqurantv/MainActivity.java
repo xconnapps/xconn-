@@ -1077,6 +1077,7 @@ public class MainActivity extends Activity {
         updateNavSelection(screen);
         if (!phoneMode) content.post(new Runnable() {
             @Override public void run() {
+              try {
                 View f = findFirstFocusable(content);
                 // DOWN from any tab lands on the first content item.
                 if (f != null) {
@@ -1091,6 +1092,10 @@ public class MainActivity extends Activity {
                     if (home != null) { home.requestFocus(); return; }
                 }
                 if (f != null) f.requestFocus();
+              } catch (Throwable t) {
+                try { CrashLog.record(MainActivity.this, "تركيز الشاشة", t); }
+                catch (Throwable ignored) {}
+              }
             }
         });
     }
@@ -1122,7 +1127,20 @@ public class MainActivity extends Activity {
             navButtons.get(i).setSelected(navScreens.get(i).equals(mapped));
     }
     private boolean isDescendantOf(View v, ViewGroup parent) {
-        while (v != null) { if (v == parent) return true; v = (View) v.getParent(); }
+        // v1.10.14 (Ali found it himself): playing a surah, moving
+        // focus up to the top menu («الرئيسية») killed the app.
+        // Root cause: this climb cast every parent to View, but
+        // the decor view's parent is ViewRootImpl (not a View).
+        // With focus already OUTSIDE the scroll content (on a nav
+        // tab), the next DPAD_UP — or key-repeat while holding Up
+        // as focus lands on the tab — climbed past the decor view
+        // and threw ClassCastException on the main thread, closing
+        // the app. Climb only through real Views.
+        while (v != null) {
+            if (v == parent) return true;
+            android.view.ViewParent up = v.getParent();
+            v = up instanceof View ? (View) up : null;
+        }
         return false;
     }
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
@@ -1188,15 +1206,22 @@ public class MainActivity extends Activity {
         if (!phoneMode && event.getAction() == KeyEvent.ACTION_DOWN
                 && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
                 && scroll != null && content != null) {
-            View focused = getCurrentFocus();
-            if (focused != null && isDescendantOf(focused, scroll)) {
-                View above = android.view.FocusFinder.getInstance()
-                        .findNextFocus(scroll, focused, View.FOCUS_UP);
-                if (above == null) {
-                    Button tab = navButtonFor(currentScreen);
-                    if (tab == null) tab = navButtonFor("home");
-                    if (tab != null && tab.requestFocus()) return true;
+            try {
+                View focused = getCurrentFocus();
+                if (focused != null && isDescendantOf(focused, scroll)) {
+                    View above = android.view.FocusFinder.getInstance()
+                            .findNextFocus(scroll, focused, View.FOCUS_UP);
+                    if (above == null) {
+                        Button tab = navButtonFor(currentScreen);
+                        if (tab == null) tab = navButtonFor("home");
+                        if (tab != null && tab.requestFocus()) return true;
+                    }
                 }
+            } catch (Throwable t) {
+                // Focus navigation must never close the app
+                // (v1.10.14); record and let the key fall through.
+                try { CrashLog.record(this, "تنقل التركيز للأعلى", t); }
+                catch (Throwable ignored) {}
             }
         }
         return super.dispatchKeyEvent(event);

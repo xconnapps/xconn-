@@ -3,25 +3,37 @@ package com.xconn.noorqurantv;
 import android.content.Context;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
  * App-wide audio player singleton so playback survives screen changes.
  *
- * v1.10.13 (Ali: audio stopped starting and the app closed when a
- * reciter was opened): playback returned to the simplest setup
- * that worked before v1.10.12. Removed/reverted from the audio
- * path: the mediaPlayback foreground service (deleted entirely —
- * on modified/old receiver firmware a foreground-service start
- * can get the whole process killed), AudioAttributes + custom
- * User-Agent headers on setDataSource (plain setDataSource(url)
- * again, exactly as the working versions did), the error-retry
- * budget/loop, audio-focus auto-resume, and freeing the city
- * database before playback. What remains: plain MediaPlayer,
- * partial wake lock, one audio-focus request, and every failure
- * recorded (CrashLog) and reported with a retry in the UI —
- * never an app close.
+ * v1.10.13: playback returned to the simplest setup that worked
+ * (plain MediaPlayer, partial wake lock, one audio-focus request;
+ * no foreground service, no AudioAttributes/custom headers on the
+ * player, no focus auto-resume). That stays.
+ *
+ * v1.10.14 (Ali: audio never arrives, the app writes "تعذّر"):
+ * the MP3Quran catalogue's serverN bases now 301-redirect every
+ * file to cdn.mp3quran.net, and receiver MediaPlayer builds often
+ * refuse redirects — so the direct CDN URL is played first (see
+ * Api.Recitation.audioUrl). If an attempt still fails, automatic
+ * fallbacks run before any error is shown: the original server
+ * URL, the http variant, resolving redirects ourselves to the
+ * final URL, and finally downloading the file into the app cache
+ * (following redirects, browser-like headers on OUR connection
+ * only — never on the player) and playing it locally. The error
+ * message and last-error log carry the MediaPlayer what/extra
+ * codes and HTTP status of the attempts, no sensitive data.
  */
 public final class Player {
     private Player() {}
@@ -40,6 +52,17 @@ public final class Player {
     private static String lastError = "";
     private static AudioManager audioManager;
     private static boolean focusHeld = false;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    // Fallback attempt chain (v1.10.14). Entries are plain URLs,
+    // "resolve:<url>" (follow redirects ourselves, then play the
+    // final URL) or "download:<url>" (cache the file, play local).
+    private static List<String> attempts = new ArrayList<>();
+    private static int attemptIdx = 0;
+    private static int generation = 0;
+    private static int pendingStartMs = 0;
+    private static String attemptDetail = "";
+
     private static final AudioManager.OnAudioFocusChangeListener FOCUS =
             new AudioManager.OnAudioFocusChangeListener() {
                 @Override public void onAudioFocusChange(int change) {
@@ -49,8 +72,6 @@ public final class Player {
                             if (mp != null && mp.isPlaying()) mp.pause();
                             notifyState();
                         }
-                        // No auto-resume (v1.10.13): the user presses
-                        // play again, as in the versions that worked.
                     } catch (Throwable ignored) {}
                 }
             };
@@ -111,12 +132,28 @@ public final class Player {
 
     private static void fail(Context a, String what, Throwable t) {
         preparing = false;
+        generation++;
         try { release(); } catch (Throwable ignored) {}
         try { abandonFocus(); } catch (Throwable ignored) {}
-        lastError = Lang.s("تعذّر تشغيل الصوت. تحقق من اتصال الإنترنت وحاول مرة أخرى.");
-        try { CrashLog.record(a, what, t); } catch (Throwable ignored) {}
+        String detail = attemptDetail == null ? "" : attemptDetail.trim();
+        lastError = Lang.s("تعذّر تشغيل الصوت. تحقق من اتصال الإنترنت وحاول مرة أخرى.")
+                + (detail.isEmpty() ? "" : " (" + detail + ")");
+        try {
+            CrashLog.record(a, what + (detail.isEmpty() ? "" : " [" + detail + "]")
+                    + (surah > 0 ? " surah=" + surah : ""), t);
+        } catch (Throwable ignored) {}
         notifyError(lastError);
         notifyState();
+    }
+
+    private static void addAttempt(List<String> list, String u) {
+        if (u != null && !u.isEmpty() && !list.contains(u)) list.add(u);
+    }
+    private static String swapScheme(String u) {
+        if (u == null) return null;
+        if (u.startsWith("https://")) return "http://" + u.substring(8);
+        if (u.startsWith("http://")) return "https://" + u.substring(7);
+        return null;
     }
 
     public static void play(final Context ctx, Api.Recitation r, int surahNumber) {
@@ -127,59 +164,33 @@ public final class Player {
         catch (Throwable t) { fail(app(ctx), "بدء تشغيل التلاوة", t); }
     }
     private static void playInternal(final Context ctx, final Api.Recitation r,
-                                     final int surahNumber, final int startMs) throws Exception {
+                                     final int surahNumber, final int startMs) {
         final Context a = app(ctx);
         genericTitle = null; genericUrl = null; genericOnComplete = null;
         recitation = r; surah = surahNumber;
         lastError = "";
         release();
         requestFocus(a);
-        mp = newPlayer(a, r.audioUrl(surahNumber));
+        List<String> list = new ArrayList<>();
+        String direct = r.audioUrl(surahNumber);          // CDN, no redirect
+        String original = r.audioUrlOriginal(surahNumber); // serverN, 301s
+        addAttempt(list, direct);
+        addAttempt(list, original);
+        addAttempt(list, swapScheme(direct));
+        addAttempt(list, "resolve:" + original);
+        addAttempt(list, "download:" + direct);
+        attempts = list;
+        attemptIdx = 0;
+        attemptDetail = "";
+        pendingStartMs = startMs;
         preparing = true;
-        mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-            @Override public void onPrepared(MediaPlayer p) {
-                if (p != mp) return;
-                preparing = false;
-                try {
-                    if (startMs > 0) { try { p.seekTo(startMs); } catch (Throwable ignored) {} }
-                    p.start();
-                    lastError = "";
-                } catch (Throwable t) { fail(a, "تشغيل التلاوة بعد التحضير", t); return; }
-                notifyState();
-            }
-        });
-        mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-            @Override public void onCompletion(MediaPlayer p) {
-                try {
-                    if (p == mp) {
-                        if (recitation != null && a != null)
-                            Prefs.clearResumePosition(a, recitation.code, surah);
-                        step(a, 1, true);
-                    }
-                } catch (Throwable t) {
-                    preparing = false;
-                    try { CrashLog.record(a, "إكمال السورة", t); } catch (Throwable ignored) {}
-                    notifyState();
-                }
-            }
-        });
-        mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-            @Override public boolean onError(MediaPlayer p, int what, int extra) {
-                if (p != mp) return true;
-                // No retry loop (v1.10.13): stop safely, record the
-                // exact MediaPlayer error, UI offers retry.
-                fail(a, "خطأ مشغّل الصوت what=" + what + " extra=" + extra
-                        + " surah=" + surah, null);
-                return true;
-            }
-        });
-        mp.prepareAsync();
         try {
             if (a != null) {
                 Prefs.setLastRecitation(a, r.serialize());
                 Prefs.addRecent(a, r.code + "|" + surahNumber + "|" + r.reciterName);
             }
         } catch (Throwable ignored) {}
+        startAttempt(a, ++generation);
         notifyState();
     }
 
@@ -189,50 +200,236 @@ public final class Player {
         catch (Throwable t) { fail(app(ctx), "بدء تشغيل الصوت", t); }
     }
     private static void playUrlInternal(final Context ctx, String title,
-                                        String url, Runnable onComplete) throws Exception {
+                                        String url, Runnable onComplete) {
         final Context a = app(ctx);
         recitation = null; surah = 0;
         genericTitle = title; genericUrl = url; genericOnComplete = onComplete;
         lastError = "";
         release();
         requestFocus(a);
-        mp = newPlayer(a, url);
+        List<String> list = new ArrayList<>();
+        addAttempt(list, url);
+        addAttempt(list, swapScheme(url));
+        addAttempt(list, "resolve:" + url);
+        // Download fallback only for files, never for live streams.
+        if (url != null && url.toLowerCase().contains(".mp3"))
+            addAttempt(list, "download:" + url);
+        attempts = list;
+        attemptIdx = 0;
+        attemptDetail = "";
+        pendingStartMs = 0;
         preparing = true;
-        mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
-            @Override public void onPrepared(MediaPlayer p) {
-                if (p != mp) return;
+        startAttempt(a, ++generation);
+        notifyState();
+    }
+
+    private static void startAttempt(final Context a, final int gen) {
+        if (gen != generation) return;
+        if (attemptIdx >= attempts.size()) {
+            fail(a, "فشلت كل بدائل تشغيل الصوت", null);
+            return;
+        }
+        final String attempt = attempts.get(attemptIdx);
+        preparing = true;
+        if (attempt.startsWith("resolve:") || attempt.startsWith("download:")) {
+            final boolean download = attempt.startsWith("download:");
+            final String url = attempt.substring(attempt.indexOf(':') + 1);
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() {
+                    String result = null;
+                    String detail = null;
+                    try {
+                        result = download ? downloadToCache(a, url)
+                                          : resolveRedirect(url);
+                    } catch (Throwable e) {
+                        detail = String.valueOf(e.getMessage());
+                    }
+                    final String fResult = result;
+                    final String fDetail = detail;
+                    MAIN.post(new Runnable() {
+                        @Override public void run() {
+                            if (gen != generation) return;
+                            if (fResult != null && !fResult.isEmpty()) {
+                                playAttemptUrl(a, gen, fResult);
+                            } else {
+                                noteDetail((download ? "download " : "resolve ")
+                                        + fDetail);
+                                attemptIdx++;
+                                startAttempt(a, gen);
+                            }
+                        }
+                    });
+                }
+            }, "audio-fallback");
+            t.setDaemon(true);
+            t.start();
+            return;
+        }
+        playAttemptUrl(a, gen, attempt);
+    }
+
+    private static void noteDetail(String d) {
+        if (d == null || d.trim().isEmpty() || d.endsWith("null")) return;
+        attemptDetail = (attemptDetail + " " + d.trim()).trim();
+        if (attemptDetail.length() > 160)
+            attemptDetail = attemptDetail.substring(attemptDetail.length() - 160);
+    }
+
+    private static void playAttemptUrl(final Context a, final int gen, String url) {
+        if (gen != generation) return;
+        release();
+        preparing = true;
+        final MediaPlayer p;
+        try {
+            p = newPlayer(a, url);
+        } catch (Throwable t) {
+            noteDetail("setDataSource " + t.getClass().getSimpleName());
+            attemptIdx++;
+            startAttempt(a, gen);
+            return;
+        }
+        mp = p;
+        p.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+            @Override public void onPrepared(MediaPlayer player) {
+                if (player != mp || gen != generation) return;
                 preparing = false;
-                try { p.start(); lastError = ""; }
-                catch (Throwable t) { fail(a, "تشغيل الصوت بعد التحضير", t); return; }
+                try {
+                    if (pendingStartMs > 0) {
+                        try { player.seekTo(pendingStartMs); } catch (Throwable ignored) {}
+                        pendingStartMs = 0;
+                    }
+                    player.start();
+                    lastError = "";
+                    attemptDetail = "";
+                } catch (Throwable t) {
+                    noteDetail("start " + t.getClass().getSimpleName());
+                    attemptIdx++;
+                    startAttempt(a, gen);
+                    return;
+                }
                 notifyState();
             }
         });
-        mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-            @Override public void onCompletion(MediaPlayer p) {
-                if (p != mp) return;
-                preparing = false;
-                Runnable cb = genericOnComplete;
-                notifyState();
-                if (cb != null) { try { cb.run(); } catch (Throwable ignored) {} }
-                if (!isPlaying() && !preparing) {
-                    release();
-                    abandonFocus();
+        p.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+            @Override public void onCompletion(MediaPlayer player) {
+                try {
+                    if (player != mp || gen != generation) return;
+                    if (recitation != null) {
+                        if (a != null)
+                            Prefs.clearResumePosition(a, recitation.code, surah);
+                        step(a, 1, true);
+                    } else {
+                        preparing = false;
+                        Runnable cb = genericOnComplete;
+                        notifyState();
+                        if (cb != null) { try { cb.run(); } catch (Throwable ignored) {} }
+                        if (!isPlaying() && !preparing) {
+                            release();
+                            abandonFocus();
+                            notifyState();
+                        }
+                    }
+                } catch (Throwable t) {
+                    preparing = false;
+                    try { CrashLog.record(a, "إكمال الصوت", t); } catch (Throwable ignored) {}
                     notifyState();
                 }
             }
         });
-        mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-            @Override public boolean onError(MediaPlayer p, int what, int extra) {
-                if (p != mp) return true;
-                fail(a, "خطأ مشغّل الصوت what=" + what + " extra=" + extra, null);
+        p.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+            @Override public boolean onError(MediaPlayer player, int what, int extra) {
+                if (player != mp || gen != generation) return true;
+                // v1.10.14: try the next fallback before giving up;
+                // keep the exact codes for the final message/log.
+                noteDetail("player what=" + what + " extra=" + extra);
+                attemptIdx++;
+                startAttempt(a, gen);
                 return true;
             }
         });
-        mp.prepareAsync();
-        notifyState();
+        try {
+            p.prepareAsync();
+        } catch (Throwable t) {
+            noteDetail("prepare " + t.getClass().getSimpleName());
+            attemptIdx++;
+            startAttempt(a, gen);
+        }
+    }
+
+    /** Follow redirects ourselves; return the final URL (or throw
+     *  with the HTTP status). Range request so no file downloads. */
+    private static String resolveRedirect(String url) throws Exception {
+        String current = url;
+        for (int hop = 0; hop < 6; hop++) {
+            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(15000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent",
+                    "Mozilla/5.0 (Android TV) XconnNoorQuranTV");
+            conn.setRequestProperty("Range", "bytes=0-1023");
+            try {
+                int code = conn.getResponseCode();
+                if (code >= 300 && code < 400) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc == null || loc.isEmpty())
+                        throw new Exception("HTTP " + code + " no Location");
+                    current = new URL(new URL(current), loc).toString();
+                    continue;
+                }
+                if (code >= 200 && code < 300) return current;
+                throw new Exception("HTTP " + code);
+            } finally { conn.disconnect(); }
+        }
+        throw new Exception("too many redirects");
+    }
+
+    /** Last resort: download the file into cache (following
+     *  redirects) and play it locally. Surah files can be large;
+     *  cap generously and reuse a complete cached copy. */
+    private static String downloadToCache(Context a, String url) throws Exception {
+        if (a == null) throw new Exception("no context");
+        File dir = new File(a.getCacheDir(), "audio");
+        if (!dir.exists()) dir.mkdirs();
+        String name = "surah_" + Integer.toHexString(url.hashCode()) + ".mp3";
+        File f = new File(dir, name);
+        if (f.exists() && f.length() > 65536) return f.getAbsolutePath();
+        HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(60000);
+        conn.setInstanceFollowRedirects(true);
+        conn.setRequestProperty("User-Agent",
+                "Mozilla/5.0 (Android TV) XconnNoorQuranTV");
+        try {
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+            InputStream in = conn.getInputStream();
+            File tmp = new File(dir, name + ".part");
+            FileOutputStream fos = new FileOutputStream(tmp);
+            byte[] buf = new byte[32768];
+            int n; long total = 0;
+            try {
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > 268435456L) throw new Exception("audio too large");
+                    fos.write(buf, 0, n);
+                }
+            } finally {
+                try { fos.close(); } catch (Exception ignored) {}
+                try { in.close(); } catch (Exception ignored) {}
+            }
+            if (tmp.length() <= 65536) {
+                tmp.delete();
+                throw new Exception("audio too small HTTP " + code);
+            }
+            if (f.exists()) f.delete();
+            if (!tmp.renameTo(f)) throw new Exception("cache rename failed");
+            return f.getAbsolutePath();
+        } finally { conn.disconnect(); }
     }
 
     public static void stopGeneric() {
+        generation++;
         genericTitle = null; genericUrl = null; genericOnComplete = null;
         release();
         abandonFocus();
@@ -255,8 +452,6 @@ public final class Player {
     }
     public static void toggle() {
         if (mp == null) {
-            // Player was released after an error: pressing play
-            // retries the same recitation/surah from the start.
             try {
                 if (recitation != null && surah > 0 && appCtx != null)
                     play(appCtx, recitation, surah);
@@ -283,6 +478,7 @@ public final class Player {
             int nextIdx = idx + dir;
             if (nextIdx < 0 || nextIdx >= list.size()) {
                 if (fromCompletion) {
+                    generation++;
                     preparing = false;
                     release();
                     abandonFocus();
@@ -301,6 +497,7 @@ public final class Player {
 
     /** Stop every sound this player owns immediately (app exit). */
     public static void stopAll() {
+        generation++;
         genericTitle = null; genericUrl = null; genericOnComplete = null;
         recitation = null; surah = 0;
         if (mp != null) {
