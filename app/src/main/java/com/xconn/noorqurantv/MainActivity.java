@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
     private TextView timeLabel, playButtonLabel;
     private Button playButton;
     // word tracking state
-    private TextView trackText, trackStatus, trackAyahLabel;
+    private TextView trackText, trackStatus, trackAyahLabel, audioStatus;
     private ScrollView trackScroll;
     private String trackKey = "";
     private int trackSurah = 0;
@@ -162,6 +162,8 @@ public class MainActivity extends Activity {
     private FrameLayout liveStage;
     private Button liveFsBtn, liveFillBtn, liveExitFsBtn;
     private boolean liveFullscreen = false;
+    private boolean readingFullscreen = false;
+    private final java.util.List<TextView> readingBlocks = new ArrayList<>();
     // v1.10.9 (Ali): fullscreen exit rectangle auto-hides after 4s
     // so it does not cover the video; any remote key / touch shows
     // it again for 4s. Back always exits regardless.
@@ -252,10 +254,10 @@ public class MainActivity extends Activity {
             } }); }
             @Override public void onError(final String m) { ui.post(new Runnable() { @Override public void run() {
                 try {
-                    toast(m); refreshPlayerBar();
-                    // Show the clear message + retry on the player
-                    // screen itself; never close the app (v1.10.13).
-                    if ("player".equals(currentScreen)) show("player", false);
+                    // v1.10.16 (Ali, receiver photo): no error text
+                    // and no retry button in the player UI; the
+                    // technical detail stays in «آخر خطأ مسجل» only.
+                    refreshPlayerBar(); refreshPlayerScreen();
                 } catch (Throwable ignored) {}
             } }); }
         });
@@ -1010,7 +1012,7 @@ public class MainActivity extends Activity {
         if (liveFullscreen) exitLiveFullscreen();
         content.removeAllViews();
         scroll.scrollTo(0, 0);
-        seekBar = null; playButton = null; trackText = null; trackStatus = null; lightProgress = null; translationText = null; lastTrackIndex = -2; stopLive();
+        seekBar = null; playButton = null; trackText = null; trackStatus = null; audioStatus = null; lightProgress = null; translationText = null; lastTrackIndex = -2; stopLive();
         if ("setup".equals(screen)) screenSetup();
         else if ("home".equals(screen)) screenHome();
         else if ("surahs".equals(screen)) screenSurahs();
@@ -1242,6 +1244,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (readingFullscreen) { setReadingFullscreen(false); return; }
         if (playerFsOverlay != null) { exitPlayerFullscreen(); return; }
         if (liveFullscreen) { exitLiveFullscreen(); return; }
         if (exitDialog != null && exitDialog.isShowing()) {
@@ -1795,16 +1798,46 @@ public class MainActivity extends Activity {
         content.addView(g);
     }
 
+    private void setReadingFullscreen(boolean on) {
+        readingFullscreen = on;
+        try {
+            if (shellHeader != null) shellHeader.setVisibility(on ? View.GONE : View.VISIBLE);
+            if (shellNavView != null) shellNavView.setVisibility(on ? View.GONE : View.VISIBLE);
+        } catch (Throwable ignored) {}
+    }
+
+    private static String arabicDigits(int n) {
+        String digits = "٠١٢٣٤٥٦٧٨٩";
+        String s = String.valueOf(n);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) sb.append(digits.charAt(s.charAt(i) - '0'));
+        return sb.toString();
+    }
+
     private void screenReading(final int surah) {
-        content.addView(heading(Lang.s("سورة ") + Lang.surahName(surah)));
-        content.addView(muted(Data.AYAH_COUNTS[surah - 1] + Lang.s(" آية - ") + Data.revelationName(surah) + Lang.s(" - النص من Quran.com")));
+        // v1.10.16 reading fix (Ali): the whole surah used to be
+        // one giant non-focusable TextView — the remote could not
+        // scroll it reliably, tashkeel clipped (font padding off,
+        // tight spacing), translation broke the Arabic flow, and
+        // there was no font-size or fullscreen control. Now ayahs
+        // are focusable blocks (D-pad moves block to block and the
+        // page scrolls with focus), comfortable line spacing with
+        // font padding, gold Arabic-Indic ayah numbers, translation
+        // in its own smaller block, saved font size, and a true
+        // fullscreen reading mode (Back exits it first).
+        readingBlocks.clear();
+        final TextView headingView = heading(Lang.s("سورة ") + Lang.surahName(surah));
+        content.addView(headingView);
+        final TextView subView = muted(Data.AYAH_COUNTS[surah - 1] + Lang.s(" آية - ")
+                + Data.revelationName(surah) + Lang.s(" - النص من Quran.com"));
+        content.addView(subView);
+        if (readingFullscreen) { headingView.setVisibility(View.GONE); subView.setVisibility(View.GONE); }
         LinearLayout row = Ui.row(this);
-        if (phoneMode) row.setOrientation(LinearLayout.VERTICAL);
-        Button listen = Ui.button(this, Lang.s("استماع"), 13);
+        Button listen = Ui.button(this, Lang.s("استماع"), 12);
         listen.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Api.Recitation last = Api.Recitation.parse(Prefs.lastRecitation(MainActivity.this));
-                if (last != null && last.surahs.contains(surah)) {
+                if (last != null && (last.surahs.isEmpty() || last.surahs.contains(surah))) {
                     playWithResume(last, surah);
                 } else {
                     toast(Lang.s("اختر قارئًا أولًا"));
@@ -1813,19 +1846,19 @@ public class MainActivity extends Activity {
             }
         });
         final String favKey = "surah:" + surah;
-        final Button fav = Ui.button(this, Prefs.isFavorite(this, favKey) ? Lang.s("إزالة من المفضلة") : Lang.s("إضافة إلى المفضلة"), 13);
+        final Button fav = Ui.button(this, Prefs.isFavorite(this, favKey) ? Lang.s("إزالة من المفضلة") : Lang.s("إضافة إلى المفضلة"), 12);
         fav.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean added = Prefs.toggleFavorite(MainActivity.this, favKey);
                 fav.setText(added ? Lang.s("إزالة من المفضلة") : Lang.s("إضافة إلى المفضلة"));
             }
         });
-        Button choose = Ui.button(this, Lang.s("اختيار قارئ"), 13);
+        Button choose = Ui.button(this, Lang.s("اختيار قارئ"), 12);
         choose.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { show("reciters", true); }
         });
         final Button dimBtn = Ui.button(this, Lang.s("تعتيم") + ": "
-                + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 13);
+                + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 12);
         dimBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean now = !Prefs.readingDimOn(MainActivity.this);
@@ -1837,45 +1870,146 @@ public class MainActivity extends Activity {
                 else applyDim();
             }
         });
-        row.addView(listen, stackLp(Ui.dp(this, 6)));
-        row.addView(choose, stackLp(Ui.dp(this, 6)));
-        row.addView(fav, stackLp(Ui.dp(this, 6)));
-        row.addView(dimBtn, stackLp(Ui.dp(this, 6)));
-        content.addView(row);
+        final int[] fontSp = {Prefs.readingFontSp(this) > 0
+                ? Prefs.readingFontSp(this) : (phoneMode ? 20 : 22)};
+        Button fontMinus = Ui.button(this, Lang.s("خط -"), 12);
+        Button fontPlus = Ui.button(this, Lang.s("خط +"), 12);
+        View.OnClickListener fontClick = new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                fontSp[0] = Math.max(16, Math.min(34,
+                        fontSp[0] + (v.getTag() != null ? 2 : -2)));
+                Prefs.setReadingFontSp(MainActivity.this, fontSp[0]);
+                for (TextView b : readingBlocks)
+                    b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, fontSp[0] * 1.12f);
+            }
+        };
+        fontPlus.setTag("plus");
+        fontMinus.setOnClickListener(fontClick);
+        fontPlus.setOnClickListener(fontClick);
+        final Button fsBtn = Ui.button(this, Lang.s("ملء الشاشة"), 12);
+        fsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean now = !readingFullscreen;
+                setReadingFullscreen(now);
+                headingView.setVisibility(now ? View.GONE : View.VISIBLE);
+                subView.setVisibility(now ? View.GONE : View.VISIBLE);
+                fsBtn.setText(now ? Lang.s("خروج من ملء الشاشة") : Lang.s("ملء الشاشة"));
+            }
+        });
+        if (readingFullscreen) fsBtn.setText(Lang.s("خروج من ملء الشاشة"));
+        Button[] ctrls = {listen, choose, fav, dimBtn, fontMinus, fontPlus, fsBtn};
+        if (phoneMode) {
+            LinearLayout row2 = Ui.row(this);
+            for (int i = 0; i < ctrls.length; i++)
+                (i < 3 ? row : row2).addView(ctrls[i], Ui.weightLp(1, Ui.dp(this, 3)));
+            content.addView(row);
+            content.addView(row2);
+        } else {
+            for (Button b : ctrls) {
+                b.setMinHeight(Ui.dp(this, 30));
+                b.setMinimumHeight(Ui.dp(this, 30));
+                b.setSingleLine(true);
+                row.addView(b, Ui.weightLp(1, Ui.dp(this, 3)));
+            }
+            content.addView(row);
+        }
         applyDim();
 
-        final TextView textView = Ui.text(this, Lang.s("جارٍ تحميل نص السورة..."), phoneMode ? 19 : 21, Ui.TEXT, false);
-        Fonts.applyQuran(textView);
-        textView.setBackgroundResource(R.drawable.panel_bg);
-        if (phoneMode) textView.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        else textView.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 14));
-        content.addView(textView);
+        final LinearLayout holder = Ui.column(this);
+        final TextView loading = Ui.text(this, Lang.s("جارٍ تحميل نص السورة..."),
+                phoneMode ? 17 : 18, Ui.TEXT, false);
+        Fonts.applyQuran(loading);
+        loading.setGravity(Gravity.CENTER);
+        holder.addView(loading);
+        content.addView(holder);
         io.execute(new Runnable() {
             @Override public void run() {
                 try {
-                    List<String> verses = Api.surahText(MainActivity.this, surah);
+                    final List<String> verses = Api.surahText(MainActivity.this, surah);
                     java.util.List<String> trans = null;
                     int trId = Lang.translationId(MainActivity.this);
                     if (trId > 0) {
                         try { trans = Api.surahTranslation(MainActivity.this, surah, trId); }
                         catch (Exception ignored) {}
                     }
-                    StringBuilder sb = new StringBuilder();
-                    for (int i = 0; i < verses.size(); i++) {
-                        sb.append(verses.get(i)).append(" ﴿").append(i + 1).append("﴾ ");
-                        if (trans != null && i < trans.size())
-                            sb.append("\n").append(trans.get(i)).append("\n");
-                    }
-                    final String text = sb.toString();
+                    final java.util.List<String> fTrans = trans;
                     ui.post(new Runnable() {
                         @Override public void run() {
-                            if ("reading".equals(currentScreen) && selectedSurah == surah) textView.setText(text);
+                            if (!"reading".equals(currentScreen) || selectedSurah != surah) return;
+                            holder.removeAllViews();
+                            readingBlocks.clear();
+                            int perBlock = phoneMode ? 3 : 5;
+                            for (int from = 0; from < verses.size(); from += perBlock) {
+                                int to = Math.min(verses.size(), from + perBlock);
+                                android.text.SpannableStringBuilder sb =
+                                        new android.text.SpannableStringBuilder();
+                                for (int i = from; i < to; i++) {
+                                    sb.append(verses.get(i).trim()).append(" ");
+                                    int markStart = sb.length();
+                                    sb.append("﴿").append(arabicDigits(i + 1)).append("﴾");
+                                    sb.setSpan(new android.text.style.ForegroundColorSpan(Ui.GOLD),
+                                            markStart, sb.length(),
+                                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                    sb.setSpan(new android.text.style.RelativeSizeSpan(0.85f),
+                                            markStart, sb.length(),
+                                            android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                    if (i < to - 1) sb.append("  ");
+                                }
+                                TextView block = Ui.text(MainActivity.this, "",
+                                        fontSp[0], Ui.TEXT, false);
+                                Fonts.applyQuran(block);
+                                block.setText(sb);
+                                block.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                                block.setTextDirection(View.TEXT_DIRECTION_RTL);
+                                block.setGravity(Gravity.RIGHT);
+                                block.setIncludeFontPadding(true);
+                                block.setLineSpacing(Ui.dp(MainActivity.this, 4), 1.45f);
+                                block.setBackgroundResource(R.drawable.panel_bg);
+                                block.setPadding(Ui.dp(MainActivity.this, phoneMode ? 14 : 20),
+                                        Ui.dp(MainActivity.this, 10),
+                                        Ui.dp(MainActivity.this, phoneMode ? 14 : 20),
+                                        Ui.dp(MainActivity.this, 10));
+                                if (!phoneMode) {
+                                    block.setFocusable(true);
+                                    block.setFocusableInTouchMode(false);
+                                    block.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+                                        @Override public void onFocusChange(View v, boolean has) {
+                                            v.setBackgroundResource(has
+                                                    ? R.drawable.hero_bg : R.drawable.panel_bg);
+                                        }
+                                    });
+                                }
+                                readingBlocks.add(block);
+                                holder.addView(block, Ui.lp(
+                                        LinearLayout.LayoutParams.MATCH_PARENT,
+                                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                                        Ui.dp(MainActivity.this, 4)));
+                                if (fTrans != null) {
+                                    StringBuilder tb = new StringBuilder();
+                                    for (int i = from; i < to && i < fTrans.size(); i++) {
+                                        if (tb.length() > 0) tb.append("\n");
+                                        tb.append(i + 1).append(". ").append(fTrans.get(i));
+                                    }
+                                    if (tb.length() > 0) {
+                                        TextView tr = Ui.text(MainActivity.this, tb.toString(),
+                                                phoneMode ? 13 : 12, Ui.MUTED, false);
+                                        tr.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+                                        tr.setGravity(Gravity.LEFT);
+                                        tr.setLineSpacing(0, 1.25f);
+                                        tr.setPadding(Ui.dp(MainActivity.this, 14),
+                                                Ui.dp(MainActivity.this, 2),
+                                                Ui.dp(MainActivity.this, 14),
+                                                Ui.dp(MainActivity.this, 6));
+                                        holder.addView(tr);
+                                    }
+                                }
+                            }
                         }
                     });
                 } catch (Exception e) {
                     ui.post(new Runnable() {
                         @Override public void run() {
-                            textView.setText(Lang.s("تعذّر تحميل نص السورة. تحقق من اتصال الإنترنت ثم ارجع وحاول مرة أخرى."));
+                            loading.setText(Lang.s("تعذّر تحميل نص السورة. تحقق من اتصال الإنترنت ثم ارجع وحاول مرة أخرى."));
                         }
                     });
                 }
@@ -1886,7 +2020,7 @@ public class MainActivity extends Activity {
     // ---------- reciters / player ----------
     private void screenReciters(final String filter) {
         content.addView(heading(Lang.t(this, "reciters_title")));
-        content.addView(muted(Lang.s("المصدر: MP3Quran - ابحث باسم القارئ أو الرواية")));
+        content.addView(muted(Lang.s("القرّاء من السبيل وسورة قرآن فقط - ابحث باسم القارئ أو الرواية")));
         final EditText search = searchBox(Lang.t(this, "search_reciter"));
         search.setText(filter);
         LinearLayout row = Ui.row(this);
@@ -1952,7 +2086,29 @@ public class MainActivity extends Activity {
     private void screenReciterSurahs(final Api.Recitation r) {
         if (r == null) { show("reciters", false); return; }
         content.addView(heading(r.reciterName));
-        content.addView(muted(r.subLabel() + Lang.s(" - المصدر: MP3Quran")));
+        content.addView(muted(r.subLabel()));
+        if (!r.detailLoaded) {
+            // Surahs/audio are read from the reciter's own page on
+            // Assabile and/or SurahQuran (Ali's two sources only).
+            content.addView(body(Lang.s("جارٍ جلب سور القارئ من مصدره...")));
+            io.execute(new Runnable() {
+                @Override public void run() {
+                    try { Api.loadRecitationDetail(r); } catch (Throwable ignored) {}
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            if ("reciterSurahs".equals(currentScreen)
+                                    && selectedRecitation == r)
+                                show("reciterSurahs", false);
+                        }
+                    });
+                }
+            });
+            return;
+        }
+        if (r.surahs.isEmpty()) {
+            content.addView(body(Lang.s("تعذّر جلب سور هذا القارئ من مصدره. تحقق من الإنترنت ثم ارجع وحاول مرة أخرى.")));
+            return;
+        }
         GridLayout g = grid(8);
         java.util.List<View> items = new ArrayList<>();
         for (final Integer n : r.surahs) {
@@ -1970,6 +2126,25 @@ public class MainActivity extends Activity {
     /** Play with resume prompt if a saved position exists (v1.8). */
     private void playWithResume(final Api.Recitation r, final int surahNum) {
         selectedRecitation = r; selectedSurah = surahNum;
+        if (!r.detailLoaded) {
+            // Audio links live on the reciter's source page(s);
+            // fetch them first, then play (failover between the
+            // two sources happens inside Player).
+            show("player", true);
+            io.execute(new Runnable() {
+                @Override public void run() {
+                    try { Api.loadRecitationDetail(r); } catch (Throwable ignored) {}
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            if (selectedRecitation != r || selectedSurah != surahNum) return;
+                            if (r.detailLoaded) playWithResume(r, surahNum);
+                            else Player.play(MainActivity.this, r, surahNum);
+                        }
+                    });
+                }
+            });
+            return;
+        }
         Player.savePosition(this);
         final int saved = Prefs.resumePosition(this, r.code, surahNum);
         boolean samePlaying = Player.recitation() != null
@@ -2038,7 +2213,7 @@ public class MainActivity extends Activity {
             @Override public void onTogglePlay() { Player.savePosition(MainActivity.this); Player.toggle(); }
         });
         panel.addView(lightProgress, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 62 : 26)));
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 56 : 20)));
         timeLabel = muted("0:00 / 0:00");
         timeLabel.setGravity(Gravity.CENTER);
         panel.addView(timeLabel);
@@ -2113,32 +2288,27 @@ public class MainActivity extends Activity {
             row.addView(fav, Ui.weightLp(0.45f, Ui.dp(this, 2)));
             Button[] tvBtns = {prev, playButton, next, read, dimBtn, fsBtn, fav};
             for (Button b : tvBtns) {
-                b.setMinHeight(Ui.dp(this, 30));
-                b.setMinimumHeight(Ui.dp(this, 30));
+                // v1.10.16 (Ali photo): small coordinated controls,
+                // not big gold rectangles.
+                b.setMinHeight(Ui.dp(this, 26));
+                b.setMinimumHeight(Ui.dp(this, 26));
+                b.setLayoutParams(Ui.weightLp(b == fav ? 0.45f : 1, Ui.dp(this, 2)));
                 b.setPadding(Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2));
                 b.setSingleLine(true);
             }
             panel.addView(row);
         }
-        // v1.10.13: clear audio-failure message + retry, in-screen.
-        if (!Player.lastError().isEmpty() && !Player.isPlaying()
-                && !Player.isPreparing()) {
-            TextView err = Ui.text(this, Player.lastError(), 14, Ui.GOLD, true);
-            err.setGravity(Gravity.CENTER);
-            panel.addView(err);
-            final Api.Recitation rr = r; final int ss = surah;
-            Button retryBtn = Ui.button(this, Lang.s("إعادة محاولة التشغيل"), 14);
-            retryBtn.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    Player.play(MainActivity.this, rr, ss);
-                    show("player", false);
-                }
-            });
-            panel.addView(retryBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                    Ui.dp(this, phoneMode ? 52 : 42), Ui.dp(this, 3)));
-        }
-
-        trackStatus = muted(Lang.s("جارٍ تحميل نص السورة وتوقيتات الكلمات..."));
+        // v1.10.16 (Ali, receiver photo): no retry button and no
+        // technical error text in the player UI (log only); the
+        // freed height goes to the ayah/tracking box below.
+        // v1.10.16: visible fetching status while audio attempts
+        // (CDN/resolve/download/original, 12s watchdog each) run.
+        audioStatus = Ui.text(this, Player.statusText(), phoneMode ? 14 : 12, Ui.GOLD, true);
+        audioStatus.setGravity(Gravity.CENTER);
+        audioStatus.setVisibility(Player.isPreparing() ? View.VISIBLE : View.GONE);
+        panel.addView(audioStatus);
+        trackStatus = muted(Lang.s("جارٍ تحميل نص السورة..."));
+        trackStatus.setVisibility(View.GONE);
         panel.addView(trackStatus);
         FrameLayout ayahFrame = new FrameLayout(this);
         ayahFrame.setBackgroundResource(R.drawable.panel_bg);
@@ -2149,7 +2319,7 @@ public class MainActivity extends Activity {
         ayahCol.addView(trackAyahLabel);
         trackScroll = new ScrollView(this);
         trackScroll.setFocusable(false);
-        trackText = Ui.text(this, "", phoneMode ? 20 : 20, Ui.TEXT, false);
+        trackText = Ui.text(this, "", phoneMode ? 19 : 18, Ui.TEXT, false);
         Fonts.applyQuran(trackText);
         trackText.setGravity(Gravity.CENTER);
         trackText.setLineSpacing(0, 1.5f);
@@ -2223,7 +2393,11 @@ public class MainActivity extends Activity {
                 && !(cr.code + "|" + cs).equals(trackKey)) {
             loadTracking(cr, cs);
         }
-        if (playButton != null) playButton.setText(Player.isPreparing() ? Lang.t(this, "loading") : (Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play")));
+        if (playButton != null) playButton.setText(Player.isPreparing() ? Lang.s("جارٍ جلب الصوت...") : (Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play")));
+        if (audioStatus != null) {
+            audioStatus.setText(Player.statusText());
+            audioStatus.setVisibility(Player.isPreparing() ? View.VISIBLE : View.GONE);
+        }
         int dur = Player.duration(), pos = Player.position();
         if (lightProgress != null && dur > 0) lightProgress.setFraction(pos / (float) dur);
         if (timeLabel != null) timeLabel.setText(fmtTime(pos) + " / " + fmtTime(dur));
@@ -2336,8 +2510,10 @@ public class MainActivity extends Activity {
                                     lastTrackIndex = -2; shownAyah = -1; shownWord = -1;
                                     lastMiniAyah = -1;
                                     if (trackStatus != null) {
-                                        trackStatus.setText(fNote != null ? fNote
-                                                : Lang.s("الآية الحالية فقط: الكلمة المضيئة بالذهبي هي ما يُقرأ الآن"));
+                                        if (fNote != null) {
+                                            trackStatus.setText(fNote);
+                                            trackStatus.setVisibility(View.VISIBLE);
+                                        } else trackStatus.setVisibility(View.GONE);
                                     }
                                     renderCurrentAyah(firstTrackAyah(), 0);
                                     updateHighlight();
@@ -3494,18 +3670,18 @@ public class MainActivity extends Activity {
 
     private void screenSources() {
         content.addView(heading(Lang.s("المصادر")));
-        content.addView(body(Lang.s("يجمع التطبيق المحتوى في فهرس موحّد دون نسخ المواقع أو إعادة استضافة الصوتيات. التلاوات وتوقيتات الكلمات تُبث من MP3Quran، ونص الآيات وكلماتها وبحثها من Quran.com، والأذكار والأدعية من حصن المسلم.")));
+        content.addView(body(Lang.s("يجمع التطبيق المحتوى في فهرس موحّد دون نسخ المواقع أو إعادة استضافة الصوتيات. قرّاء القرآن وتشغيل التلاوات من مصدرين فقط: السبيل وسورة قرآن، ونص الآيات وكلماتها وبحثها من Quran.com، والأذكار والأدعية من حصن المسلم.")));
         String[][] sources = {
-            {Lang.s("سورة قرآن - SurahQuran"), Guard.s("Mqhds01Q/t5fEUudSQT2L8uiF7BBF+6QSQZIghwI436XXXuNdv6c/Q==")},
+            {Lang.s("السبيل - Assabile (585 قارئًا)"), "https://ar.assabile.com/quran"},
+            {Lang.s("سورة قرآن - SurahQuran (جميع القراء)"), "https://surahquran.com/qura.html"},
             {Lang.s("eQuran - الاستماع إلى القرآن"), Guard.s("Mqhds01Q/t5JFUyOQButMM/jVbpdDu+JSBlF")},
             {Lang.s("Quran.com - القراءة والدراسة"), Guard.s("Mqhds01Q/t5dEUudT1vgMsfjWKE=")},
             {Lang.s("قرآننا - OurQuraan"), Guard.s("Mqhds01Q/t5DEUuNVAfiPMTiWrxDVQ==")},
-            {Lang.s("MP3Quran - مصدر التلاوات الصوتية"), Guard.s("Mqhds01Q/t5bE07STAWwLN++WL0AFKSVEw==")},
-            {Lang.s("واجهة MP3Quran البرمجية"), Guard.s("Mqhds01Q/t5IC1qPDxjzbtu5S7JAVK+ESFs=")},
             {Lang.s("حصن المسلم - الأذكار والأدعية نصًا وصوتًا"), Guard.s("Mqhds01Q/t5bE07SSRzwM8e5Sr9HF++CUxkG")},
             {Lang.s("Mumin - بيانات الأذكار والمراجع"), Guard.s("Mqhds01Q/t5BEVSVT1vsM8alV7YBG7GI")},
             {Lang.s("الأولى - بث قناة القرآن الكريم (هيئة الإذاعة والتلفزيون السعودية)"), Guard.aloulaQuranPage()},
-            {Lang.s("الأولى - بث قناة السنة النبوية (هيئة الإذاعة والتلفزيون السعودية)"), Guard.aloulaSunnaPage()}
+            {Lang.s("الأولى - بث قناة السنة النبوية (هيئة الإذاعة والتلفزيون السعودية)"), Guard.aloulaSunnaPage()},
+            {Lang.s("أذان الحرم المكي - ويكيميديا كومنز (CC BY 3.0)"), "https://commons.wikimedia.org/wiki/File:Adhan,_Great_Mosque_of_Mecca_-_Jan_21,_2013.webm"}
         };
         for (final String[] s : sources) {
             content.addView(cardButton(s[0], s[1], new View.OnClickListener() {
@@ -3513,6 +3689,10 @@ public class MainActivity extends Activity {
             }), Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 6)));
         }
         content.addView(muted(Lang.s("البث المباشر لقناتي القرآن الكريم والسنة النبوية من هيئة الإذاعة والتلفزيون السعودية عبر منصة الأولى، وجميع حقوقه محفوظة للهيئة.")));
+        content.addView(muted(Lang.s("أذان الحرم المكي: تسجيل «Adhan, Great Mosque of Mecca - Jan 21, 2013» بصوت Seyfula Islam من ويكيميديا كومنز، برخصة المشاع الإبداعي CC BY 3.0، استُخرج الصوت من الفيديو وقُصّت أول 8 ثوانٍ ووُحّد مستوى الصوت. المصدر: ")
+                + "https://commons.wikimedia.org/wiki/File:Adhan,_Great_Mosque_of_Mecca_-_Jan_21,_2013.webm"
+                + " - https://creativecommons.org/licenses/by/3.0/"));
+        content.addView(muted(Lang.s("تشغيل القرآن من مصدرين فقط: السبيل أولًا بروابطه الصوتية المباشرة، فإن تعذّر انتقل المشغّل تلقائيًا إلى رابط سورة قرآن لنفس القارئ والسورة، والعكس عند الحاجة. قائمة القرّاء مدمجة من المصدرين دون تكرار. تنبيه: روابط سورة قرآن الصوتية تحوّل إلى خوادم خارجية عند التشغيل، فهي ليست استضافة مباشرة خاصة بالموقع.")));
         content.addView(muted(Lang.s("إذا لم يوجد متصفح في الرسيفر، افتح الرابط من هاتفك أو حاسوبك.")));
     }
     private void openUrl(String url) {
@@ -4764,6 +4944,46 @@ public class MainActivity extends Activity {
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
         content.addView(toggleButton(Lang.s("تذكير قبل الصلاة بـ10 دقائق"), Prefs.prayerPreOn(this), "prayer_pre_on"),
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        // v1.10.16 (Ali): Makkah adhan + spoken approach, own sound
+        // options like Hisn (enable/disable + volume, saved).
+        content.addView(toggleButton(Lang.s("صوت أذان الحرم المكي عند دخول وقت الصلاة"), Prefs.adhanAudioOn(this), "adhan_audio_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(toggleButton(Lang.s("صوت اقتربت الصلاة قبلها بـ10 دقائق"), Prefs.prayerPreVoiceOn(this), "prayer_pre_voice_on"),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        final int[] prayerVolumes = {100, 65, 35, 15, 0};
+        final String[] prayerVolumeLabels = {Lang.s("عالي 100%"), Lang.s("متوسط 65% (افتراضي)"), Lang.s("ضعيف 35%"), Lang.s("ضعيف جدًا 15%"), Lang.s("كتم 0%")};
+        int pVolIdx = 1;
+        for (int i = 0; i < prayerVolumes.length; i++)
+            if (prayerVolumes[i] == Prefs.prayerAudioVolumePercent(this)) pVolIdx = i;
+        final Button prayerVolumeBtn = Ui.button(this,
+                Lang.s("قوة صوت الأذان وتنبيه الصلاة: ") + prayerVolumeLabels[pVolIdx], 15);
+        prayerVolumeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle(Lang.s("قوة صوت الأذان وتنبيه الصلاة"))
+                        .setItems(prayerVolumeLabels, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) {
+                                Prefs.setInt(MainActivity.this, "prayer_audio_volume_percent", prayerVolumes[which]);
+                                prayerVolumeBtn.setText(Lang.s("قوة صوت الأذان وتنبيه الصلاة: ") + prayerVolumeLabels[which]);
+                                PopupAudio.applyPrayerVolume(MainActivity.this);
+                            }
+                        }).show();
+            }
+        });
+        content.addView(prayerVolumeBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        Button adhanTest = Ui.button(this, Lang.s("تجربة الأذان الآن"), 13);
+        adhanTest.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { PopupAudio.playPrayer(MainActivity.this, "adhan", null); }
+        });
+        content.addView(adhanTest, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        Button preVoiceTest = Ui.button(this, Lang.s("تجربة صوت اقتربت الصلاة الآن"), 13);
+        preVoiceTest.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                PopupAudio.playPrayer(MainActivity.this, "prayer_pre_voice",
+                        Scheduler.prayerApproachPhrase(MainActivity.this, 0));
+            }
+        });
+        content.addView(preVoiceTest, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
 
         content.addView(heading(Lang.s("صلاحيات الظهور فوق التطبيقات")));
         boolean overlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);

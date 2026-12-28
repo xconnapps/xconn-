@@ -37,6 +37,7 @@ public class OverlayService extends Service {
         final int openItem = intent != null ? intent.getIntExtra("open_item", 0) : 0;
         final String audioUrl = intent != null ? intent.getStringExtra("audio_url") : null;
         final String ttsText = intent != null ? intent.getStringExtra("tts_text") : null;
+        final String soundKind = intent != null ? intent.getStringExtra("sound_kind") : null;
         final String fTitle = title == null ? Lang.s("xconn نور القرآن") : title;
         final String fBody = body == null ? "" : body;
         remove();
@@ -83,11 +84,13 @@ public class OverlayService extends Service {
             lp.y = 0;
             root = strip;
             wm.addView(root, lp);
-            PopupAudio.play(this, audioUrl, ttsText);
+            if (soundKind != null) PopupAudio.playPrayer(this, soundKind, ttsText);
+            else PopupAudio.play(this, audioUrl, ttsText);
             strip.requestFocus();
             handler.postDelayed(new Runnable() {
                 @Override public void run() { stopSelf(); }
-            }, Prefs.popupDurationSec(this) * 1000L);
+            }, "adhan".equals(soundKind) ? 200000L
+                    : Prefs.popupDurationSec(this) * 1000L);
         } catch (Throwable e) {
             stopSelf();
         }

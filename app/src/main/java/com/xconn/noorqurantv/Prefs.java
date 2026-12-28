@@ -44,6 +44,14 @@ public final class Prefs {
     public static boolean duaOn(Context c) { return sp(c).getBoolean("dua_on", true); }
     public static boolean prayerOn(Context c) { return sp(c).getBoolean("prayer_on", true); }
     public static boolean prayerPreOn(Context c) { return sp(c).getBoolean("prayer_pre_on", true); }
+    // v1.10.16 (Ali): adhan at prayer time + spoken "prayer is near"
+    // 10 minutes before, independent saved sound options like Hisn.
+    public static boolean adhanAudioOn(Context c) { return sp(c).getBoolean("adhan_audio_on", true); }
+    public static boolean prayerPreVoiceOn(Context c) { return sp(c).getBoolean("prayer_pre_voice_on", true); }
+    public static int prayerAudioVolumePercent(Context c) {
+        int v = sp(c).getInt("prayer_audio_volume_percent", 65);
+        return (v == 100 || v == 65 || v == 35 || v == 15 || v == 0) ? v : 65;
+    }
     public static int verseHour(Context c) { return sp(c).getInt("verse_h", 7); }
     public static int verseMin(Context c) { return sp(c).getInt("verse_m", 0); }
     public static int duaHour(Context c) { return sp(c).getInt("dua_h", 19); }
@@ -149,6 +157,14 @@ public final class Prefs {
     // ayah tracking, both saved choices, default off.
     public static boolean readingDimOn(Context c) { return sp(c).getBoolean("reading_dim_on", false); }
     public static boolean playerFullscreenOn(Context c) { return sp(c).getBoolean("player_fullscreen_on", false); }
+    /** Reading-screen ayah font size (sp), user-adjustable, saved. */
+    public static int readingFontSp(Context c) {
+        int v = sp(c).getInt("reading_font_sp", 0);
+        return v >= 16 && v <= 34 ? v : 0; // 0 = device default
+    }
+    public static void setReadingFontSp(Context c, int v) {
+        sp(c).edit().putInt("reading_font_sp", v).apply();
+    }
     public static String citySource(Context c) { return sp(c).getString("city_source", ""); }
     public static void setCitySource(Context c, String s) { sp(c).edit().putString("city_source", s).apply(); }
     // Resume position per recitation+surah (ms), saved while playing.

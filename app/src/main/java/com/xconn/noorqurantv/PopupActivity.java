@@ -14,7 +14,7 @@ public class PopupActivity extends Activity {
     private final Handler handler = new Handler(android.os.Looper.getMainLooper());
     private String title, body, type, action;
     private int openItem;
-    private String audioUrl, ttsText;
+    private String audioUrl, ttsText, soundKind;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -32,6 +32,7 @@ public class PopupActivity extends Activity {
         openItem = getIntent().getIntExtra("open_item", 0);
         audioUrl = getIntent().getStringExtra("audio_url");
         ttsText = getIntent().getStringExtra("tts_text");
+        soundKind = getIntent().getStringExtra("sound_kind");
         if (title == null) title = Lang.s("xconn نور القرآن");
         if (body == null) body = "";
 
@@ -61,10 +62,12 @@ public class PopupActivity extends Activity {
         lp.gravity = Gravity.TOP;
         root.addView(strip, lp);
         setContentView(root);
-        PopupAudio.play(this, audioUrl, ttsText);
+        if (soundKind != null) PopupAudio.playPrayer(this, soundKind, ttsText);
+        else PopupAudio.play(this, audioUrl, ttsText);
         handler.postDelayed(new Runnable() {
             @Override public void run() { if (!isFinishing()) finish(); }
-        }, Prefs.popupDurationSec(this) * 1000L);
+        }, "adhan".equals(soundKind) ? 200000L
+                : Prefs.popupDurationSec(this) * 1000L);
     }
 
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {

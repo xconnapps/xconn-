@@ -33,6 +33,11 @@ public final class Scheduler {
     }
     private static PendingIntent pending(Context ctx, int code, String type, String title, String body,
                                          String action, int openItem, String audioUrl, String ttsText) {
+        return pending(ctx, code, type, title, body, action, openItem, audioUrl, ttsText, null);
+    }
+    private static PendingIntent pending(Context ctx, int code, String type, String title, String body,
+                                         String action, int openItem, String audioUrl, String ttsText,
+                                         String soundKind) {
         Intent i = new Intent(ctx, ReminderReceiver.class);
         i.setAction("com.xconn.noorqurantv.REMIND." + code);
         i.putExtra("type", type);
@@ -42,6 +47,7 @@ public final class Scheduler {
         i.putExtra("open_item", openItem);
         i.putExtra("audio_url", audioUrl);
         i.putExtra("tts_text", ttsText);
+        i.putExtra("sound_kind", soundKind);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getBroadcast(ctx, code, i, flags);
@@ -167,18 +173,26 @@ public final class Scheduler {
                     long pre = when.getTimeInMillis() - 10L * 60 * 1000;
                     if (pre > System.currentTimeMillis()) {
                         String[] pd = prayerDuaForToday();
+                        // v1.10.16: spoken "prayer is near" (own option).
+                        String voice = Prefs.prayerPreVoiceOn(ctx)
+                                ? prayerApproachPhrase(ctx, idx) : null;
                         setAlarm(ctx, pre, pending(ctx, preCode, TYPE_PRAYER_PRE,
                                 Lang.s("اقترب وقت صلاة ") + Lang.s(Prayer.NAMES[idx]),
                                 Lang.s("صلاة ") + Lang.s(Prayer.NAMES[idx]) + Lang.s(" بعد 10 دقائق - ") + timeStr + " - " + city.label()
-                                        + "\n" + pd[0], "prayer"));
+                                        + "\n" + pd[0], "prayer", 0, null, voice,
+                                voice != null ? "prayer_pre_voice" : null));
                     }
                 }
                 if (when.getTimeInMillis() > System.currentTimeMillis()) {
                     String[] pd = prayerDuaForToday();
+                    // v1.10.16: Makkah adhan at prayer time (own option),
+                    // for the chosen city/method only — fixed Makkah/
+                    // Madinah reminders stay silent popups.
                     setAlarm(ctx, when.getTimeInMillis(), pending(ctx, atCode, TYPE_PRAYER,
                             Lang.s("حان وقت صلاة ") + Lang.s(Prayer.NAMES[idx]),
                             Lang.s("صلاة ") + Lang.s(Prayer.NAMES[idx]) + " - " + timeStr + " - " + city.label()
-                                    + "\n" + pd[0], "after_prayer"));
+                                    + "\n" + pd[0], "after_prayer", 0, null, null,
+                            Prefs.adhanAudioOn(ctx) ? "adhan" : null));
                 }
             }
         }
@@ -187,6 +201,17 @@ public final class Scheduler {
                 Lang.s("مكة المكرمة"));
         scheduleFixedCity(ctx, Data.madinah(), Prefs.madinahOn(ctx), 2300, TYPE_MADINAH, "live_madinah",
                 Lang.s("المدينة المنورة"));
+    }
+
+    /** Spoken approach announcement in the UI language. */
+    public static String prayerApproachPhrase(Context ctx, int idx) {
+        String nameAr = Prayer.NAMES[idx];
+        String code = Lang.code(ctx);
+        if (Lang.EN.equals(code))
+            return "The " + Lang.s(nameAr) + " prayer is approaching, in ten minutes.";
+        if (Lang.FR.equals(code))
+            return "La prière de " + Lang.s(nameAr) + " approche, dans dix minutes.";
+        return "اقتربت صلاة " + nameAr + "، بعد عشر دقائق";
     }
 
     private static void scheduleFixedCity(Context ctx, Data.City fixed, boolean on,

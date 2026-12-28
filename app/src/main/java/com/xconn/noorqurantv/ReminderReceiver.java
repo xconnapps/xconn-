@@ -26,6 +26,7 @@ public class ReminderReceiver extends BroadcastReceiver {
         final int openItem = intent.getIntExtra("open_item", 0);
         final String audioUrl = intent.getStringExtra("audio_url");
         final String ttsText = intent.getStringExtra("tts_text");
+        final String soundKind = intent.getStringExtra("sound_kind");
         if (title == null) title = Lang.s("xconn نور القرآن");
         if (body == null) body = "";
         final String fTitle = title, fBody = body;
@@ -63,7 +64,7 @@ public class ReminderReceiver extends BroadcastReceiver {
                     } catch (Exception ignored) {
                         // Offline / source unavailable: built-in dua fallback.
                     }
-                    try { show(ctx, type, t, b, a, item, au, tt); } catch (Throwable ignored) {}
+                    try { show(ctx, type, t, b, a, item, au, tt, null); } catch (Throwable ignored) {}
                     finally { if (pendingResult != null) pendingResult.finish(); }
                   } catch (Throwable ignored) {
                     if (pendingResult != null) pendingResult.finish();
@@ -72,11 +73,11 @@ public class ReminderReceiver extends BroadcastReceiver {
             }).start();
             return;
         }
-        show(ctx, type, fTitle, fBody, action, openItem, audioUrl, ttsText);
+        show(ctx, type, fTitle, fBody, action, openItem, audioUrl, ttsText, soundKind);
     }
 
     private void show(Context ctx, String type, String title, String body, String action, int openItem,
-                      String audioUrl, String ttsText) {
+                      String audioUrl, String ttsText, String soundKind) {
         boolean shown = false;
         boolean canOverlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx);
         // v1.10.13 root fix (Ali: duas never appeared in the popup):
@@ -94,6 +95,7 @@ public class ReminderReceiver extends BroadcastReceiver {
                 popup.putExtra("open_item", openItem);
                 popup.putExtra("audio_url", audioUrl);
                 popup.putExtra("tts_text", ttsText);
+                popup.putExtra("sound_kind", soundKind);
                 popup.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                         | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 ctx.startActivity(popup);
@@ -109,16 +111,21 @@ public class ReminderReceiver extends BroadcastReceiver {
                 svc.putExtra("type", type); svc.putExtra("title", title); svc.putExtra("body", body);
                 svc.putExtra("action", action); svc.putExtra("open_item", openItem);
                 svc.putExtra("audio_url", audioUrl); svc.putExtra("tts_text", ttsText);
+                svc.putExtra("sound_kind", soundKind);
                 ctx.startService(svc);
                 shown = true;
             } catch (Throwable ignored) {}
         }
         // Notification with full-screen intent as fallback / companion
-        try { notify(ctx, type, title, body, action, openItem, audioUrl, ttsText, !shown); } catch (Throwable ignored) {}
+        if (!shown && soundKind != null) {
+            try { PopupAudio.playPrayer(ctx, soundKind, ttsText); } catch (Throwable ignored) {}
+        }
+        try { notify(ctx, type, title, body, action, openItem, audioUrl, ttsText, soundKind, !shown); } catch (Throwable ignored) {}
     }
 
     private void notify(Context ctx, String type, String title, String body, String action,
-                        int openItem, String audioUrl, String ttsText, boolean fullScreen) {
+                        int openItem, String audioUrl, String ttsText, String soundKind,
+                        boolean fullScreen) {
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
         String channelId = "reminders";
@@ -132,6 +139,7 @@ public class ReminderReceiver extends BroadcastReceiver {
         popup.putExtra("type", type); popup.putExtra("title", title); popup.putExtra("body", body);
         popup.putExtra("action", action); popup.putExtra("open_item", openItem);
         popup.putExtra("audio_url", audioUrl); popup.putExtra("tts_text", ttsText);
+        popup.putExtra("sound_kind", soundKind);
         popup.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;

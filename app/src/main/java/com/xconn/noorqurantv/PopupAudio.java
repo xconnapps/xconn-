@@ -3,6 +3,7 @@ package com.xconn.noorqurantv;
 import android.content.Context;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.content.res.AssetFileDescriptor;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
 import java.util.Locale;
@@ -24,6 +25,8 @@ public final class PopupAudio {
     private static AudioManager audioManager;
     private static int generation = 0;
     private static float volume = 0.65f;
+    private static boolean prayerMode = false;
+    private static boolean resumeRecitation = false;
     public static volatile String lastStatus = "";
 
     private static final AudioManager.OnAudioFocusChangeListener FOCUS =
@@ -67,8 +70,90 @@ public final class PopupAudio {
         }
     }
 
+    /**
+     * v1.10.16: adhan (bundled Makkah recording) or spoken prayer-
+     * approach announcement. Independent of the Hisn popup sound
+     * option; pauses a recitation and resumes it afterwards.
+     * kind: "adhan" or "prayer_pre_voice"; ttsText is the spoken
+     * announcement for the latter (already localized).
+     */
+    public static synchronized void playPrayer(Context ctx, String kind, String ttsText) {
+        try {
+            stopLocked();
+            boolean adhan = "adhan".equals(kind);
+            if (adhan ? !Prefs.adhanAudioOn(ctx) : !Prefs.prayerPreVoiceOn(ctx)) return;
+            int pct = Prefs.prayerAudioVolumePercent(ctx);
+            if (pct <= 0) return;
+            volume = pct / 100f;
+            prayerMode = true;
+            resumeRecitation = Player.pauseForInterruption();
+            final int gen = ++generation;
+            final Context app = ctx.getApplicationContext();
+            if (adhan) playAdhanAsset(app, gen);
+            else if (ttsText != null && !ttsText.trim().isEmpty())
+                speakLocalized(app, ttsText.trim(), gen);
+            else stopLocked();
+        } catch (Throwable t) {
+            try { CrashLog.record(ctx, "صوت الأذان/تنبيه الصلاة", t); } catch (Throwable ignored) {}
+            try { stopLocked(); } catch (Throwable ignored) {}
+        }
+    }
+    private static void playAdhanAsset(final Context ctx, final int gen) {
+        if (!requestFocus(ctx)) { stopLocked(); return; }
+        AssetFileDescriptor afd = null;
+        try {
+            afd = ctx.getAssets().openFd("audio/adhan.mp3");
+            mp = new MediaPlayer();
+            mp.setVolume(volume, volume);
+            mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+            mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+                @Override public void onPrepared(MediaPlayer p) {
+                    synchronized (PopupAudio.class) {
+                        if (gen != generation || p != mp) return;
+                        lastStatus = Lang.s("يعمل الصوت الآن");
+                        try { p.setVolume(volume, volume); p.start(); }
+                        catch (Throwable ignored) { stopLocked(); }
+                    }
+                }
+            });
+            mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override public void onCompletion(MediaPlayer p) {
+                    synchronized (PopupAudio.class) { if (gen == generation) stopLocked(); }
+                }
+            });
+            mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                @Override public boolean onError(MediaPlayer p, int what, int extra) {
+                    synchronized (PopupAudio.class) {
+                        if (gen == generation) {
+                            try { CrashLog.recordMessage(ctx, "صوت الأذان",
+                                    "player what=" + what + " extra=" + extra); }
+                            catch (Throwable ignored) {}
+                            stopLocked();
+                        }
+                    }
+                    return true;
+                }
+            });
+            mp.prepareAsync();
+        } catch (Throwable t) {
+            try { CrashLog.record(ctx, "تشغيل الأذان", t); } catch (Throwable ignored) {}
+            stopLocked();
+        } finally {
+            if (afd != null) try { afd.close(); } catch (Throwable ignored) {}
+        }
+    }
+    /** Re-apply the prayer volume setting to a playing adhan/voice. */
+    public static synchronized void applyPrayerVolume(Context ctx) {
+        if (!prayerMode) return;
+        int pct = Prefs.prayerAudioVolumePercent(ctx);
+        if (pct <= 0) { stopLocked(); return; }
+        volume = pct / 100f;
+        if (mp != null) try { mp.setVolume(volume, volume); } catch (Throwable ignored) {}
+    }
+
     /** Re-apply the volume setting to a sound that is already playing. */
     public static synchronized void applyVolume(Context ctx) {
+        if (prayerMode) { applyPrayerVolume(ctx); return; }
         int pct = Prefs.popupVolumePercent(ctx);
         if (!Prefs.popupAudioOn(ctx) || pct <= 0) { stopLocked(); return; }
         volume = pct / 100f;
@@ -91,6 +176,13 @@ public final class PopupAudio {
             tts = null;
         }
         abandonFocus();
+        if (prayerMode) {
+            prayerMode = false;
+            if (resumeRecitation) {
+                resumeRecitation = false;
+                Player.resumeAfterInterruption();
+            }
+        }
     }
 
     private static boolean requestFocus(Context ctx) {
@@ -172,6 +264,54 @@ public final class PopupAudio {
         }
     }
 
+    private static void speakLocalized(final Context ctx, final String text, final int gen) {
+        if (!requestFocus(ctx)) { stopLocked(); return; }
+        try {
+            tts = new TextToSpeech(ctx, new TextToSpeech.OnInitListener() {
+                @Override public void onInit(int status) {
+                    synchronized (PopupAudio.class) {
+                        if (gen != generation || tts == null) return;
+                        if (status != TextToSpeech.SUCCESS) { stopLocked(); return; }
+                        String code = Lang.code(ctx);
+                        Locale want = Lang.EN.equals(code) ? Locale.ENGLISH
+                                : Lang.FR.equals(code) ? Locale.FRENCH : new Locale("ar");
+                        int available = tts.isLanguageAvailable(want);
+                        if (available < TextToSpeech.LANG_AVAILABLE) {
+                            // Fall back to Arabic voice/text if present.
+                            Locale arabic = new Locale("ar");
+                            if (tts.isLanguageAvailable(arabic) < TextToSpeech.LANG_AVAILABLE) {
+                                stopLocked(); return;
+                            }
+                            tts.setLanguage(arabic);
+                        } else {
+                            tts.setLanguage(want);
+                        }
+                        try {
+                            tts.setOnUtteranceProgressListener(
+                                    new android.speech.tts.UtteranceProgressListener() {
+                                @Override public void onStart(String id) {}
+                                @Override public void onDone(String id) {
+                                    synchronized (PopupAudio.class) {
+                                        if (gen == generation) stopLocked();
+                                    }
+                                }
+                                @Override public void onError(String id) {
+                                    synchronized (PopupAudio.class) {
+                                        if (gen == generation) stopLocked();
+                                    }
+                                }
+                            });
+                        } catch (Throwable ignored) {}
+                        Bundle params = new Bundle();
+                        params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume);
+                        params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM,
+                                AudioManager.STREAM_MUSIC);
+                        tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, "xconn_prayer");
+                    }
+                }
+            });
+        } catch (Throwable t) { stopLocked(); }
+    }
     private static void speak(final Context ctx, final String text, final int gen) {
         if (!requestFocus(ctx)) return;
         try {
