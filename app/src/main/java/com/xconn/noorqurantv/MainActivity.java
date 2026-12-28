@@ -129,6 +129,29 @@ public class MainActivity extends Activity {
     private FrameLayout liveStage;
     private Button liveFsBtn, liveFillBtn, liveExitFsBtn;
     private boolean liveFullscreen = false;
+    // v1.10.9 (Ali): fullscreen exit rectangle auto-hides after 4s
+    // so it does not cover the video; any remote key / touch shows
+    // it again for 4s. Back always exits regardless.
+    private final Runnable hideLiveExitFs = new Runnable() {
+        @Override public void run() {
+            if (!liveFullscreen || liveExitFsBtn == null) return;
+            boolean hadFocus = liveExitFsBtn.hasFocus();
+            liveExitFsBtn.setVisibility(View.GONE);
+            if (hadFocus && !phoneMode) {
+                // Park focus on the video/stage so navigation is
+                // never lost; next key press re-shows the button.
+                View park = liveVideo != null ? liveVideo : liveStage;
+                if (park != null) { park.setFocusable(true); park.requestFocus(); }
+            }
+        }
+    };
+    private void showLiveExitFs() {
+        if (!liveFullscreen || liveExitFsBtn == null) return;
+        liveExitFsBtn.setVisibility(View.VISIBLE);
+        if (!phoneMode) liveExitFsBtn.requestFocus();
+        ui.removeCallbacks(hideLiveExitFs);
+        ui.postDelayed(hideLiveExitFs, 4000);
+    }
     private boolean liveFill = true; // cover-fill the stage by default
     private boolean liveIsYt = false;
     private int liveVideoW = 0, liveVideoH = 0;
@@ -146,6 +169,11 @@ public class MainActivity extends Activity {
     // v1.10.4 device mode: false = TV/receiver (layout untouched),
     // true = phone (portrait touch layout, same identity).
     private boolean phoneMode = false;
+    // v1.10.9: top-nav tabs kept for selection marking + explicit
+    // D-pad wiring (focus could never escape the content ScrollView
+    // up to the tabs, so no gold selection was ever seen on them).
+    private final List<Button> navButtons = new ArrayList<>();
+    private final List<String> navScreens = new ArrayList<>();
     private int gridGen = 0; // phone chunked-list generation
     private java.util.List<String> transList;
     private int transSurah = 0;
@@ -434,8 +462,11 @@ public class MainActivity extends Activity {
             {"search", "search"}, {"adhkar", "adhkar"}, {"prayer", "prayer"},
             {"live", "live"}, {"sources", "sources"}, {"settings", "settings"}
         };
+        navButtons.clear(); navScreens.clear();
         for (final String[] it : items) {
             Button b = Ui.navButton(this, Lang.t(this, it[0]));
+            b.setId(View.generateViewId());
+            navButtons.add(b); navScreens.add(it[1]);
             b.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { show(it[1], true); }
             });
@@ -451,6 +482,19 @@ public class MainActivity extends Activity {
                         0, Ui.dp(this, 46), 1);
                 tlp.setMargins(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
                 nav.addView(b, tlp);
+            }
+        }
+        if (!phoneMode) {
+            // Explicit left/right between the nine tabs, RTL-aware:
+            // in RTL home sits rightmost, so RIGHT moves to the
+            // previous item and LEFT to the next; LTR is the reverse.
+            boolean rtl = Lang.rtl(this);
+            for (int i = 0; i < navButtons.size(); i++) {
+                Button b = navButtons.get(i);
+                int prev = Math.max(0, i - 1), next = Math.min(navButtons.size() - 1, i + 1);
+                b.setNextFocusRightId(navButtons.get(rtl ? prev : next).getId());
+                b.setNextFocusLeftId(navButtons.get(rtl ? next : prev).getId());
+                b.setNextFocusUpId(b.getId());
             }
         }
         if (phoneMode) {
@@ -581,9 +625,22 @@ public class MainActivity extends Activity {
                 }
             }, 400);
         }
+        updateNavSelection(screen);
         if (!phoneMode) content.post(new Runnable() {
             @Override public void run() {
                 View f = findFirstFocusable(content);
+                // DOWN from any tab lands on the first content item.
+                if (f != null) {
+                    if (f.getId() == View.NO_ID) f.setId(View.generateViewId());
+                    for (Button nb : navButtons) nb.setNextFocusDownId(f.getId());
+                }
+                if ("home".equals(screen)) {
+                    // v1.10.9: opening/returning home, focus starts
+                    // on the clear gold home tab so the user sees
+                    // exactly which option is selected.
+                    Button home = navButtonFor("home");
+                    if (home != null) { home.requestFocus(); return; }
+                }
                 if (f != null) f.requestFocus();
             }
         });
@@ -598,6 +655,77 @@ public class MainActivity extends Activity {
             }
         }
         return null;
+    }
+
+    private Button navButtonFor(String screen) {
+        int i = navScreens.indexOf(screen);
+        return i >= 0 && i < navButtons.size() ? navButtons.get(i) : null;
+    }
+    private void updateNavSelection(String screen) {
+        String mapped = screen;
+        if ("reading".equals(screen) || "player".equals(screen)) mapped = "surahs";
+        else if ("reciterSurahs".equals(screen)) mapped = "reciters";
+        else if ("adhkarCategory".equals(screen) || "hisn".equals(screen)
+                || "hisnChapter".equals(screen) || "ramadan".equals(screen)) mapped = "adhkar";
+        else if ("city".equals(screen) || "phone".equals(screen)
+                || "link".equals(screen) || "setup".equals(screen)) mapped = "settings";
+        for (int i = 0; i < navButtons.size(); i++)
+            navButtons.get(i).setSelected(navScreens.get(i).equals(mapped));
+    }
+    private boolean isDescendantOf(View v, ViewGroup parent) {
+        while (v != null) { if (v == parent) return true; v = (View) v.getParent(); }
+        return false;
+    }
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (liveFullscreen && liveExitFsBtn != null
+                && event.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+            boolean wasHidden = liveExitFsBtn.getVisibility() != View.VISIBLE;
+            showLiveExitFs();
+            if (wasHidden) return true; // first tap only reveals it
+        }
+        return super.dispatchTouchEvent(event);
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (liveFullscreen && liveExitFsBtn != null
+                && event.getAction() == KeyEvent.ACTION_DOWN
+                && event.getKeyCode() != KeyEvent.KEYCODE_BACK
+                && event.getKeyCode() != KeyEvent.KEYCODE_ESCAPE) {
+            boolean wasHidden = liveExitFsBtn.getVisibility() != View.VISIBLE;
+            showLiveExitFs();
+            int kc = event.getKeyCode();
+            boolean passThrough = kc == KeyEvent.KEYCODE_VOLUME_UP
+                    || kc == KeyEvent.KEYCODE_VOLUME_DOWN
+                    || kc == KeyEvent.KEYCODE_VOLUME_MUTE
+                    || kc == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+                    || kc == KeyEvent.KEYCODE_MEDIA_PLAY
+                    || kc == KeyEvent.KEYCODE_MEDIA_PAUSE;
+            // First press while hidden only reveals the exit
+            // rectangle (so OK cannot exit sight-unseen); volume /
+            // media keys still work. Back exits via onBackPressed.
+            if (wasHidden && !passThrough) return true;
+        }
+        // v1.10.9 root-cause fix: content lives in a ScrollView,
+        // whose arrow handling searches for focus only inside
+        // itself, so DPAD_UP from the top content row could never
+        // reach the top-nav tabs above it — the tabs therefore
+        // never showed their gold focused state on a real receiver.
+        // When nothing focusable remains above inside the content,
+        // UP moves focus to the current screen's nav tab.
+        if (!phoneMode && event.getAction() == KeyEvent.ACTION_DOWN
+                && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
+                && scroll != null && content != null) {
+            View focused = getCurrentFocus();
+            if (focused != null && isDescendantOf(focused, scroll)) {
+                View above = android.view.FocusFinder.getInstance()
+                        .findNextFocus(scroll, focused, View.FOCUS_UP);
+                if (above == null) {
+                    Button tab = navButtonFor(currentScreen);
+                    if (tab == null) tab = navButtonFor("home");
+                    if (tab != null && tab.requestFocus()) return true;
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override public void onBackPressed() {
@@ -1702,10 +1830,7 @@ public class MainActivity extends Activity {
         shellFrame.addView(liveStage, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         liveFullscreen = true;
-        if (liveExitFsBtn != null) {
-            liveExitFsBtn.setVisibility(View.VISIBLE);
-            if (!phoneMode) liveExitFsBtn.requestFocus();
-        }
+        showLiveExitFs();
         if (liveFsBtn != null) liveFsBtn.setText(Lang.s("خروج من ملء الشاشة"));
         applyLiveScale();
     }
@@ -1718,6 +1843,7 @@ public class MainActivity extends Activity {
         content.addView(liveStage, idx, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 Ui.dp(this, phoneMode ? 198 : 430), Ui.dp(this, 4)));
         liveFullscreen = false;
+        ui.removeCallbacks(hideLiveExitFs);
         if (liveExitFsBtn != null) liveExitFsBtn.setVisibility(View.GONE);
         if (liveFsBtn != null) {
             liveFsBtn.setText(Lang.s("ملء الشاشة"));
@@ -1878,7 +2004,7 @@ public class MainActivity extends Activity {
                             Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 14));
                     stage.addView(liveExitFsBtn, elp);
                 }
-                if (wasFs) enterLiveFullscreen(); else applyLiveScale();
+                if (wasFs) showLiveExitFs(); else applyLiveScale();
                 status.setText(Lang.s("البث عبر يوتيوب يبدأ صامتًا؛ اضغط أيقونة الصوت في المشغّل لتشغيل الصوت"));
             }
         });

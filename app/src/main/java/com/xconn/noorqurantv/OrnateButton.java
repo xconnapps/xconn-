@@ -84,10 +84,14 @@ public class OrnateButton extends Button {
     public void setAccentText(boolean accent) { accentText = accent; applyTextColor(); }
     private void applyTextColor() {
         boolean hot = isFocused() || isPressed();
-        if (phone || navPlaque) {
-            // Phone and TV nav tabs: pressed/focused = rich gold box
-            // with cream text (Ali: no black selection). Other TV
-            // buttons keep near-black text on the light-gold plaque.
+        if (navPlaque) {
+            // v1.10.9: nav box is the bright-gold selector background
+            // (R.drawable.nav_bg); focused/pressed text is near-black
+            // on bright gold, current-screen (selected) cream on deep
+            // gold, idle light text on the dark gold-framed box.
+            super.setTextColor(hot ? 0xFF0A0700
+                    : (isSelected() ? 0xFFFFF3C4 : Ui.TEXT));
+        } else if (phone) {
             super.setTextColor(hot ? 0xFFFFF8DC : (accentText ? Ui.GOLD : Ui.TEXT));
         } else {
             super.setTextColor(hot ? 0xFF0A0700 : (accentText ? Ui.GOLD : Ui.TEXT));
@@ -247,7 +251,12 @@ public class OrnateButton extends Button {
     @Override protected void onDraw(Canvas canvas) {
         float w = getWidth(), h = getHeight();
         if (phone && w > 0 && h > 0) { drawPhonePlaque(canvas, w, h); drawOrnateFocusFrame(canvas, w, h, true); super.onDraw(canvas); return; }
-        if (navPlaque && w > 0 && h > 0) { drawNavPlaque(canvas, w, h); drawOrnateFocusFrame(canvas, w, h, true); super.onDraw(canvas); return; }
+        if (navPlaque && w > 0 && h > 0) {
+            // v1.10.9: the visible box/fill comes from the selector
+            // background drawable (framework-drawn, cannot vanish on
+            // a real receiver); onDraw adds only the ornate frame.
+            drawOrnateFocusFrame(canvas, w, h, true); super.onDraw(canvas); return;
+        }
         if (w > 0 && h > 0) {
             boolean focused = isFocused();
             boolean pressed = isPressed();
@@ -343,7 +352,7 @@ public class OrnateButton extends Button {
      *  the phone background) and a beautiful gold pressed state with
      *  cream text instead of black. TV drawing is untouched. */
     private void drawPhonePlaque(Canvas canvas, float w, float h) {
-        boolean hot = isFocused() || isPressed();
+        boolean hot = isFocused() || isPressed() || isSelected();
         float m = dp(1.5f);
         float r = dp(10);
         android.graphics.RectF box = new android.graphics.RectF(m, m, w - m, h - m);

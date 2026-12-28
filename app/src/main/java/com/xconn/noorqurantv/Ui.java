@@ -113,6 +113,11 @@ public final class Ui {
             // OrnateButton.drawNavPlaque), tall enough to read as
             // boxes like the cards, text fully inside the frame.
             if (b instanceof OrnateButton) ((OrnateButton) b).setNavPlaque(true);
+            // v1.10.9: guaranteed visible box + bright-gold focus via
+            // selector background; no elevation animator on tabs.
+            b.setBackgroundResource(R.drawable.nav_bg);
+            b.setStateListAnimator(null);
+            b.setElevation(0);
             b.setPadding(dp(c, 3), dp(c, 4), dp(c, 3), dp(c, 4));
             b.setMinHeight(dp(c, 44));
             b.setMinimumHeight(dp(c, 44));

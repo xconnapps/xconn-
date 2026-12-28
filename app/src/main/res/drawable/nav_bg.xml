@@ -1,24 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- v1.10.9 (Ali, real receiver): top-nav tabs had no visible boxes
+     and no visible gold selection. The box is now a framework-drawn
+     selector background (not only custom onDraw), so it cannot
+     vanish: idle = clear gold-framed dark box, selected (current
+     screen) = deep gold, focused/pressed = bright gold. -->
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <corners android:radius="28dp"/>
+            <corners android:radius="10dp"/>
             <gradient android:type="linear" android:angle="270"
-                android:startColor="#FFE27A" android:endColor="#F5B301"/>
+                android:startColor="#FFEFA8" android:endColor="#F5B301"/>
             <stroke android:width="3dp" android:color="#FFF8DC"/>
         </shape>
     </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
-            <corners android:radius="28dp"/><solid android:color="#FFD54A"/>
-            <stroke android:width="2dp" android:color="#FFC400"/>
+            <corners android:radius="10dp"/>
+            <gradient android:type="linear" android:angle="270"
+                android:startColor="#FFE27A" android:endColor="#E8A90C"/>
+            <stroke android:width="3dp" android:color="#FFF8DC"/>
+        </shape>
+    </item>
+    <item android:state_selected="true">
+        <shape android:shape="rectangle">
+            <corners android:radius="10dp"/>
+            <gradient android:type="linear" android:angle="270"
+                android:startColor="#9A6B08" android:endColor="#5C3D00"/>
+            <stroke android:width="3dp" android:color="#FFC400"/>
         </shape>
     </item>
     <item>
         <shape android:shape="rectangle">
-            <corners android:radius="28dp"/>
-            <solid android:color="#14120E"/>
-            <stroke android:width="1dp" android:color="#57471F"/>
+            <corners android:radius="10dp"/>
+            <gradient android:type="linear" android:angle="270"
+                android:startColor="#3A2C12" android:endColor="#1E1608"/>
+            <stroke android:width="2.5dp" android:color="#E8C97A"/>
         </shape>
     </item>
 </selector>
