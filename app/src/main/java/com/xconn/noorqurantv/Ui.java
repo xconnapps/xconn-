@@ -108,7 +108,15 @@ public final class Ui {
     public static Button navButton(Context c, String s) {
         Button b = button(c, s, 12);
         if (DeviceMode.isPhone(c)) b.setPadding(dp(c, 12), dp(c, 6), dp(c, 12), dp(c, 6));
-        else b.setPadding(dp(c, 4), dp(c, 3), dp(c, 4), dp(c, 3));
+        else {
+            // v1.10.6: TV nav tabs are clear ornate boxes (see
+            // OrnateButton.drawNavPlaque), tall enough to read as
+            // boxes like the cards, text fully inside the frame.
+            if (b instanceof OrnateButton) ((OrnateButton) b).setNavPlaque(true);
+            b.setPadding(dp(c, 3), dp(c, 4), dp(c, 3), dp(c, 4));
+            b.setMinHeight(dp(c, 44));
+            b.setMinimumHeight(dp(c, 44));
+        }
         b.setSingleLine(true);
         return b;
     }
@@ -122,7 +130,11 @@ public final class Ui {
         return iv;
     }
     public static LinearLayout panel(Context c, boolean hero) {
-        LinearLayout l = column(c);
+        // PanelLayout can wear the shape-2 ayah/dua frame when asked
+        // (setOrnamentStyle); plain panels draw exactly as before.
+        OrnamentFrames.PanelLayout l = new OrnamentFrames.PanelLayout(c);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setLayoutDirection(Lang.rtl(c) ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         l.setBackgroundResource(hero ? R.drawable.hero_bg : R.drawable.panel_bg);
         if (DeviceMode.isPhone(c)) {
             l.setPadding(dp(c, 12), dp(c, 8), dp(c, 12), dp(c, 8));

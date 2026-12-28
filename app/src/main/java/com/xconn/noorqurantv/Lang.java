@@ -93,6 +93,11 @@ public final class Lang {
     private static final Map<String, String[]> D = new HashMap<>();
     static {
         String[][] rows = {
+            {"امسح الباركود بهاتفك لتحميل التطبيق أو التحكم بالرسيفر","Scan the QR code to download the app or control the receiver","Scannez le code QR pour télécharger l'application ou contrôler le récepteur"},
+            {"ملء الشاشة","Full screen","Plein écran"},
+            {"خروج من ملء الشاشة","Exit full screen","Quitter le plein écran"},
+            {"ملء مستطيل العرض ✓","Fill display ✓","Remplir l'écran ✓"},
+            {"احتواء الصورة كاملة","Fit whole picture","Image entière"},
             {" - مصحف كامل"," - complete Mushaf"," - Mushaf complet"},
             {" سورة"," surahs"," sourates"},
             {"مرتل","Murattal","Murattal"},

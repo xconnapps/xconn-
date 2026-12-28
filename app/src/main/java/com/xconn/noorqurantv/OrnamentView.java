@@ -107,6 +107,17 @@ public class OrnamentView extends View {
                 float pulse = spacing * (0.40f + 0.035f * (float) Math.sin(t * 1.8 + phase));
                 stroke.setAlpha(16);
                 canvas.drawCircle(cx, cy, pulse, stroke);
+                // small eight-petal rosette at the lattice midpoint,
+                // turning against its neighbours (girih interlace)
+                float rx = cx + spacing / 2f, ry = cy + spacing / 2f;
+                stroke.setAlpha(phone ? 18 : 24);
+                for (int i = 0; i < 8; i++) {
+                    double a = Math.toRadians(-rot + i * 45);
+                    float tx = rx + (float) Math.cos(a) * spacing * 0.085f;
+                    float ty = ry + (float) Math.sin(a) * spacing * 0.085f;
+                    canvas.drawLine(rx, ry, tx, ty, stroke);
+                }
+                canvas.drawCircle(rx, ry, spacing * 0.045f, stroke);
                 if (phone) continue; // phone: skip diamond/arc detail
                 // diamond + arabesque arc at lattice midpoint (alternating)
                 float mx = cx + spacing / 2f, my = cy + spacing / 2f;
@@ -138,6 +149,13 @@ public class OrnamentView extends View {
         float mr = (phone ? 64f : 92f) * density;
         float[][] corners = {{0, 0}, {w, 0}, {0, h}, {w, h}};
         for (int i = 0; i < corners.length; i++) {
+            stroke.setAlpha(52);
+            for (int k = 0; k < 12; k++) {
+                double a = Math.toRadians(t * 4.5 + i * 22 + k * 30);
+                float tx = corners[i][0] + (float) Math.cos(a) * mr * 1.45f;
+                float ty = corners[i][1] + (float) Math.sin(a) * mr * 1.45f;
+                canvas.drawLine(corners[i][0], corners[i][1], tx, ty, stroke);
+            }
             stroke.setAlpha(64);
             eightPointStar(canvas, corners[i][0], corners[i][1], mr, (float) (t * 4.5 + i * 22));
             stroke.setAlpha(40);

@@ -1,29 +1,41 @@
 {
-  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.5/XconnNoorQuranTV.apk",
-  "versionCode": 19,
-  "versionName": "1.10.5",
+  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.6/XconnNoorQuranTV.apk",
+  "versionCode": 20,
+  "versionName": "1.10.6",
   "mandatory": true,
   "releaseDate": "2026-12-28",
-  "sha256": "9d31bc9bdfec83771316a50605e3df997f5f8d3561e49598c8f976c79c99fffe",
-  "notesAr": "1.10.5: البث المباشر لقناتي القرآن الكريم والسنة النبوية من المصدر الرسمي لهيئة الإذاعة والتلفزيون السعودية عبر منصة الأولى، مع رابط المصدر في قسم المصادر حفظًا لحقوق الملكية الفكرية. تحديث إجباري.",
-  "notesEn": "1.10.5: Live broadcast of Quran TV and Sunnah TV from the official Saudi Broadcasting Authority source via the Aloula platform, with the source link in the Sources section for intellectual-property attribution. Mandatory update.",
-  "notesFr": "1.10.5 : Diffusion en direct des chaînes du Coran et de la Sunna depuis la source officielle de la Saudi Broadcasting Authority via la plateforme Aloula, avec le lien source dans la section Sources pour l'attribution des droits. Mise à jour obligatoire.",
+  "sha256": "f9d65f4d9fe292833548a5473de0f0082ac18fc73e3198cbd4820dc4e83ade88",
+  "notesAr": "1.10.6: إصلاح القائمة الرئيسية على الشاشة والرسيفر (كل خيار داخل مربع مزخرف واضح والتحديد ذهبي متوهج بنص مقروء)، وملء الشاشة وملء مستطيل العرض للبث المباشر دون أعمدة سوداء، وإظهار باركود التحميل والتحكم بالهاتف في الرئيسية وأعلى الإعدادات. ومستطيل تحديد مزخرف بخط ذهبي متحرك حول حدوده. وأشكال زخرفية جديدة بدوائر تلف في مكانها لإطار التحديد والآيات والأدعية والشريط المنبثق. تحديث إجباري.",
+  "notesEn": "1.10.6: Fixed the main menu on TV/receiver (every option in a clear ornate box, glowing gold selection with readable text), full screen and fill-display for the live broadcast with no black side bars, and the phone download/control QR code now shown on Home and at the top of Settings. and an ornate selection frame with a gold line travelling around its border. New ornamental shapes with in-place turning medallions for the selection frame, ayahs/duas and popup strip. Mandatory update.",
+  "notesFr": "1.10.6 : Correction du menu principal sur TV/récepteur (chaque option dans un cadre ornementé clair, sélection dorée lumineuse au texte lisible), plein écran et remplissage de l'écran pour la diffusion en direct sans bandes noires, et code QR de téléchargement/contrôle par téléphone désormais sur l'accueil et en haut des réglages. et cadre de sélection ornementé à ligne dorée parcourant sa bordure. Nouvelles formes ornementales à médaillons tournant sur place pour la sélection, les versets/invocations et le bandeau popup. Mise à jour obligatoire.",
   "changelogAr": [
-    "تبديل روابط البث المباشر بالمصدر الرسمي: قناة القرآن الكريم من مكة المكرمة وقناة السنة النبوية من المدينة المنورة عبر منصة الأولى لهيئة الإذاعة والتلفزيون السعودية، ويُجلب رابط البث الموقّع طازجًا عند كل تشغيل",
-    "إضافة رابطي منصة الأولى الرسميين (بث القرآن الكريم وبث السنة النبوية) في قسم المصادر مع نسبة البث وحقوقه لهيئة الإذاعة والتلفزيون السعودية بكل اللغات",
-    "بقاء بديل يوتيوب الرسمي كما هو عند تعذّر البث الأساسي",
-    "كل المزايا السابقة كما هي: التعرف التلقائي على نوع الجهاز، الربط والمزامنة بين الهاتف والشاشة، خط أميري، الترجمة الكاملة للإنجليزية والفرنسية، والطريقة الجعفرية"
+    "زخرفة إسلامية أصلية مصممة داخل التطبيق كعائلة واحدة: خلفية نجمية ذهبية متشابكة متحركة كما كانت، إطار تحديد وشريط منبثق بدوائر شمسية رقيقة تلف في مكانها، وإطار آيات وأدعية بماندالا زوايا رقيقة — خطوط نظيفة لا تزحم النص",
+    "أشكال زخرفية جديدة مستوحاة من صور علي ومرسومة داخل التطبيق: إطار التحديد وشريط النافذة المنبثقة بشريطي زخرفة شبكية ونجمتين ذهبيتين على الطرفين تلفّان في مكانهما، ومستطيل الآيات والأدعية بماندالا ذهبية في الزوايا تلف بهدوء وشريطي زخرفة مثلثة",
+    "مستطيل التحديد صار على شكل زخارف إسلامية ذهبية: إطار مزخرف بنجوم زوايا حول العنصر المحدد في القائمة الرئيسية وبقية أزرار وبطاقات الريموت، وخط ذهبي متوهج يتحرك ويسري حول حدود الإطار باستمرار، مع بقاء خلفية التحديد الذهبية والنص المقروء؛ الحركة للعنصر المحدد فقط وتتوقف عند فقدان التحديد، وإيقاف الزخارف المتحركة من الإعدادات يجعل الإطار ثابتًا",
+    "إصلاح القائمة الرئيسية العلوية على الشاشة والرسيفر: كل خيار (الرئيسية، السور، القرّاء، البحث وبقية التبويبات) داخل مربع مزخرف واضح بإطار ذهبي كالبطاقات، وعند التحديد بالريموت خلفية ذهبية متوهجة ونص كريمي مقروء تمامًا بدل الأسود",
+    "البث المباشر: زر «ملء الشاشة» يملأ الفيديو الشاشة كاملة بإخفاء الترويسة والقائمة، والرجوع أو زر الخروج يعود للعرض العادي، لقناتي القرآن والسنة وبديل يوتيوب",
+    "البث المباشر: خيار «ملء مستطيل العرض» مفعّل افتراضيًا فيملأ الفيديو مساحة العرض دون أعمدة سوداء جانبية ودون تشويه نسبة الأبعاد، ويمكن التبديل إلى «احتواء الصورة كاملة»",
+    "باركود التحميل والتحكم بالهاتف صار ظاهرًا: بطاقة بارزة في الرئيسية وزر في أعلى الإعدادات، وعند فتح الشاشة يظهر باركودا التحميل والاقتران كبيران واضحان مع رمز PIN وعنوان الرسيفر",
+    "كل المزايا السابقة كما هي: البث من المصدر الرسمي للأولى، الطريقة الجعفرية، الربط والمزامنة بين الهاتف والشاشة، خط أميري، والترجمة الكاملة للإنجليزية والفرنسية"
   ],
   "changelogEn": [
-    "Live broadcast links switched to the official source: Quran TV from Makkah and Sunnah TV from Madinah via the Aloula platform of the Saudi Broadcasting Authority, with the signed stream URL fetched fresh on every play",
-    "Added the official Aloula links (Quran TV and Sunnah TV broadcasts) in the Sources section, attributing the broadcast and its rights to the Saudi Broadcasting Authority in all languages",
-    "Official YouTube alternative remains as is if the main broadcast fails",
-    "All previous features unchanged: automatic device detection, phone-screen link and sync, Amiri font, complete English/French translation, and the Jaafari method"
+    "Original Islamic ornamentation designed inside the app as one family: the animated interlaced gold star background as before, selection frame and popup strip with fine turning sun medallions, and ayah/dua frame with delicate corner mandalas — clean linework that never crowds the text",
+    "New ornamental shapes inspired by Ali's pictures and redrawn inside the app: the selection frame and popup ticker strip get lattice ornament bands with a gold sun medallion at each end turning in place, and the ayah/dua rectangle gets slowly turning gold corner mandalas with triangle ornament bands",
+    "The selection rectangle is now Islamic gold ornamentation: an ornate frame with corner stars around the selected item in the main menu and other remote buttons/cards, with a glowing gold line continuously travelling around the frame border, keeping the gold selection background and readable text; only the selected item animates, it stops when selection moves, and disabling animated ornaments in Settings makes the frame static",
+    "Fixed the top main menu on TV/receiver: every option (Home, Surahs, Reciters, Search and the rest) sits in a clear ornate box with a gold frame like the cards, and remote selection is glowing gold with fully readable cream text instead of black",
+    "Live broadcast: a Full screen button fills the whole screen hiding header and menu; Back or the exit button returns, for Quran and Sunnah channels and the YouTube alternative",
+    "Live broadcast: Fill display is on by default so the video fills the display rectangle with no black side bars and no aspect distortion; switchable to Fit whole picture",
+    "Phone download/control QR code is now visible: a prominent card on Home and a button at the top of Settings; opening it shows both QR codes large and clear with the PIN and receiver address",
+    "All previous features as they are: official Aloula live source, Jaafari method, phone-screen link and sync, Amiri font, complete English/French translation"
   ],
   "changelogFr": [
-    "Liens de diffusion en direct remplacés par la source officielle : chaîne du Coran depuis La Mecque et chaîne de la Sunna depuis Médine via la plateforme Aloula de la Saudi Broadcasting Authority, l'URL signée étant récupérée à chaque lecture",
-    "Ajout des liens officiels Aloula (diffusions Coran et Sunna) dans la section Sources, avec attribution de la diffusion et de ses droits à la Saudi Broadcasting Authority dans toutes les langues",
-    "L'alternative YouTube officielle reste inchangée si la diffusion principale échoue",
-    "Toutes les fonctions précédentes inchangées : détection automatique de l'appareil, liaison et synchronisation téléphone-écran, police Amiri, traduction complète anglais/français et méthode jaafari"
+    "Ornementation islamique originale conçue dans l'application comme une seule famille : fond étoilé doré entrelacé animé comme avant, cadre de sélection et bandeau popup à fins médaillons solaires tournants, cadre des versets/invocations à délicats mandalas d'angle — lignes nettes qui n'encombrent jamais le texte",
+    "Nouvelles formes ornementales inspirées des images d'Ali et redessinées dans l'application : cadre de sélection et bandeau popup avec bandes en treillis et médaillon solaire doré à chaque extrémité tournant sur place, et rectangle des versets/invocations avec mandalas dorés aux coins tournant lentement et bandes triangulaires",
+    "Le rectangle de sélection est désormais en ornements islamiques dorés : cadre ornementé à étoiles d'angle autour de l'élément sélectionné dans le menu principal et les autres boutons/cartes de la télécommande, avec une ligne dorée lumineuse qui parcourt continuellement la bordure du cadre, fond doré et texte lisible conservés ; seul l'élément sélectionné s'anime, l'animation s'arrête quand la sélection change, et désactiver les ornements animés dans les réglages rend le cadre fixe",
+    "Correction du menu principal supérieur sur TV/récepteur : chaque option (Accueil, Sourates, Récitateurs, Recherche et les autres) dans un cadre ornementé clair à bordure dorée comme les cartes, sélection dorée lumineuse au texte crème parfaitement lisible au lieu du noir",
+    "Diffusion en direct : un bouton Plein écran remplit tout l'écran en masquant l'en-tête et le menu ; Retour ou le bouton de sortie revient à l'affichage normal, pour les chaînes du Coran et de la Sunna et l'alternative YouTube",
+    "Diffusion en direct : Remplir l'écran est activé par défaut, la vidéo remplit la zone d'affichage sans bandes noires latérales ni déformation ; basculable vers Image entière",
+    "Le code QR de téléchargement/contrôle par téléphone est désormais visible : carte bien en vue sur l'accueil et bouton en haut des réglages ; les deux codes QR s'affichent grands et clairs avec le PIN et l'adresse du récepteur",
+    "Toutes les fonctions précédentes inchangées : source officielle Aloula, méthode jaafari, liaison et synchronisation téléphone-écran, police Amiri, traduction complète anglais/français"
   ]
 }

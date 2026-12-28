@@ -115,6 +115,17 @@ public class MainActivity extends Activity {
     private String liveChannel = "makkah";
     private VideoView liveVideo;
     private WebView liveWeb;
+    // v1.10.6 live fullscreen + fill (Ali's second receiver photo:
+    // black side bars, video did not fill the display rectangle).
+    private FrameLayout shellFrame;
+    private LinearLayout shellRoot;
+    private FrameLayout liveStage;
+    private Button liveFsBtn, liveFillBtn, liveExitFsBtn;
+    private boolean liveFullscreen = false;
+    private boolean liveFill = true; // cover-fill the stage by default
+    private boolean liveIsYt = false;
+    private int liveVideoW = 0, liveVideoH = 0;
+    private int liveStageIndex = -1;
     private int resumeSaveTick = 0;
     // phone download QR + remote control (v1.10.4)
     private RemoteServer remoteServer;
@@ -361,11 +372,13 @@ public class MainActivity extends Activity {
     // ---------- shell ----------
     private void buildShell() {
         FrameLayout frame = new FrameLayout(this);
+        shellFrame = frame;
         frame.setBackgroundResource(R.drawable.bg_gradient);
         ornamentView = new OrnamentView(this);
         frame.addView(ornamentView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         LinearLayout root = Ui.column(this);
+        shellRoot = root;
         if (phoneMode) root.setPadding(Ui.dp(this, 10), Ui.dp(this, 2), Ui.dp(this, 10), Ui.dp(this, 2));
         else root.setPadding(Ui.dp(this, 12), Ui.dp(this, 4), Ui.dp(this, 12), Ui.dp(this, 4));
 
@@ -402,7 +415,14 @@ public class MainActivity extends Activity {
                         LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 48));
                 nlp.setMargins(Ui.dp(this, 3), Ui.dp(this, 2), Ui.dp(this, 3), Ui.dp(this, 2));
                 nav.addView(b, nlp);
-            } else nav.addView(b, Ui.weightLp(1, Ui.dp(this, 2)));
+            } else {
+                // v1.10.6: fixed tab height so each of the nine tabs
+                // is a clear box in one row, focus always visible.
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                        0, Ui.dp(this, 46), 1);
+                tlp.setMargins(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
+                nav.addView(b, tlp);
+            }
         }
         if (phoneMode) {
             HorizontalScrollView navScroll = new HorizontalScrollView(this);
@@ -487,6 +507,7 @@ public class MainActivity extends Activity {
         if (phoneMode) gridGen++;
         if (push && !screen.equals(currentScreen)) history.add(currentScreen);
         currentScreen = screen;
+        if (liveFullscreen) exitLiveFullscreen();
         content.removeAllViews();
         scroll.scrollTo(0, 0);
         seekBar = null; playButton = null; trackText = null; trackStatus = null; lightProgress = null; translationText = null; lastTrackIndex = -2; stopLive();
@@ -532,6 +553,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
+        if (liveFullscreen) { exitLiveFullscreen(); return; }
         if (exitDialog != null && exitDialog.isShowing()) {
             exitDialog.dismiss();
             return;
@@ -697,6 +719,11 @@ public class MainActivity extends Activity {
     }
     private TextView body(String s) { return Ui.text(this, s, phoneMode ? 14 : 13, Ui.TEXT, false); }
     private TextView muted(String s) { return Ui.text(this, s, phoneMode ? 12.5f : 11.5f, Ui.MUTED, false); }
+    /** Shape-2 frame (corner mandalas + triangle bands) for ayah/dua rectangles. */
+    private void ornament2(LinearLayout panel) {
+        if (panel instanceof OrnamentFrames.PanelLayout)
+            ((OrnamentFrames.PanelLayout) panel).setOrnamentStyle(OrnamentFrames.SHAPE2);
+    }
 
     /**
      * Layout params for a child of a row that becomes vertical on the
@@ -897,6 +924,7 @@ public class MainActivity extends Activity {
 
         String[] verse = Scheduler.verseForToday();
         LinearLayout versePanel = Ui.panel(this, false);
+        ornament2(versePanel);
         versePanel.addView(Ui.text(this, Lang.s("آية اليوم"), phoneMode ? 15 : 17, Ui.GOLD, true));
         TextView verseText = Ui.text(this, verse[0], phoneMode ? 16 : 17, Ui.TEXT, false);
         Fonts.applyQuran(verseText);
@@ -915,6 +943,16 @@ public class MainActivity extends Activity {
         Ui.accent(ramadanCard);
         content.addView(ramadanCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 44), Ui.dp(this, 4)));
 
+        // v1.10.6: prominent home entry to the QR screen (Ali could
+        // not find it buried in Settings).
+        Button qrCard = cardButton(Lang.s("التحكم والتحميل بالهاتف (باركود)"),
+                Lang.s("امسح الباركود بهاتفك لتحميل التطبيق أو التحكم بالرسيفر"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { show("phone", true); }
+                });
+        Ui.accent(qrCard);
+        content.addView(qrCard, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, phoneMode ? 56 : 48), Ui.dp(this, 4)));
         content.addView(heading(Lang.s("تصفح سريع")));
         GridLayout quick = grid(6);
         String[][] q = {{Lang.s("سور القرآن"), "surahs"}, {Lang.s("القرّاء والتلاوات"), "reciters"}, {Lang.s("بحث موحّد"), "search"}, {Lang.s("الأذكار والأدعية"), "adhkar"}, {Lang.s("مواقيت الصلاة"), "prayer"}, {Lang.s("بث مباشر"), "live"}};
@@ -1272,7 +1310,7 @@ public class MainActivity extends Activity {
         translationText.setVisibility(Lang.translationId(this) > 0 ? View.VISIBLE : View.GONE);
         ayahCol.addView(translationText);
         ayahFrame.addView(ayahCol);
-        ayahFrame.addView(new PopupBorderView(this), new FrameLayout.LayoutParams(
+        ayahFrame.addView(new OrnamentFrames.FrameView(this, OrnamentFrames.SHAPE2, true), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         panel.addView(ayahFrame, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 2)));
@@ -1561,9 +1599,62 @@ public class MainActivity extends Activity {
 
     // ---------- live broadcast (v1.8) ----------
     private void stopLive() {
+        if (liveFullscreen) exitLiveFullscreen();
         try { if (liveVideo != null) liveVideo.stopPlayback(); } catch (Exception ignored) {}
         try { if (liveWeb != null) { liveWeb.loadUrl("about:blank"); liveWeb.destroy(); } } catch (Exception ignored) {}
         liveVideo = null; liveWeb = null;
+    }
+
+    /** Scale the live view so the picture covers the whole stage
+     *  rectangle (no black side bars, no distortion: uniform scale,
+     *  overflow cropped by the stage), or back to contain. */
+    private void applyLiveScale() {
+        final View v = liveIsYt ? (View) liveWeb : (View) liveVideo;
+        if (v == null || liveStage == null) return;
+        v.post(new Runnable() {
+            @Override public void run() {
+                float sw = liveStage.getWidth(), sh = liveStage.getHeight();
+                float vw = liveIsYt ? 16f : liveVideoW;
+                float vh = liveIsYt ? 9f : liveVideoH;
+                if (sw <= 0 || sh <= 0 || vw <= 0 || vh <= 0 || !liveFill) {
+                    v.setScaleX(1f); v.setScaleY(1f); return;
+                }
+                float stageAr = sw / sh, videoAr = vw / vh;
+                float f = Math.max(stageAr / videoAr, videoAr / stageAr);
+                v.setScaleX(f); v.setScaleY(f);
+            }
+        });
+    }
+    private void enterLiveFullscreen() {
+        if (liveFullscreen || liveStage == null || shellFrame == null) return;
+        liveStageIndex = content.indexOfChild(liveStage);
+        content.removeView(liveStage);
+        shellRoot.setVisibility(View.GONE);
+        shellFrame.addView(liveStage, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        liveFullscreen = true;
+        if (liveExitFsBtn != null) {
+            liveExitFsBtn.setVisibility(View.VISIBLE);
+            if (!phoneMode) liveExitFsBtn.requestFocus();
+        }
+        if (liveFsBtn != null) liveFsBtn.setText(Lang.s("خروج من ملء الشاشة"));
+        applyLiveScale();
+    }
+    private void exitLiveFullscreen() {
+        if (!liveFullscreen || liveStage == null) return;
+        shellFrame.removeView(liveStage);
+        shellRoot.setVisibility(View.VISIBLE);
+        int idx = liveStageIndex >= 0 && liveStageIndex <= content.getChildCount()
+                ? liveStageIndex : content.getChildCount();
+        content.addView(liveStage, idx, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, phoneMode ? 198 : 430), Ui.dp(this, 4)));
+        liveFullscreen = false;
+        if (liveExitFsBtn != null) liveExitFsBtn.setVisibility(View.GONE);
+        if (liveFsBtn != null) {
+            liveFsBtn.setText(Lang.s("ملء الشاشة"));
+            if (!phoneMode) liveFsBtn.requestFocus();
+        }
+        applyLiveScale();
     }
 
     private void screenLive() {
@@ -1587,7 +1678,10 @@ public class MainActivity extends Activity {
         final TextView status = muted(Lang.s("جارٍ الاتصال بالبث المباشر..."));
         content.addView(status);
         final FrameLayout stage = new FrameLayout(this);
+        liveStage = stage;
+        liveIsYt = false; liveVideoW = 0; liveVideoH = 0;
         stage.setBackgroundColor(Color.BLACK);
+        stage.setClipChildren(true);
         content.addView(stage, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 Ui.dp(this, phoneMode ? 198 : 430), Ui.dp(this, 4)));
         final String yt = makkah ? Guard.liveMakkahYt() : Guard.liveMadinahYt();
@@ -1618,6 +1712,13 @@ public class MainActivity extends Activity {
             liveVideo.setOnPreparedListener(new android.media.MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(android.media.MediaPlayer mp) {
                     status.setText(Lang.s("البث المباشر يعمل الآن - زر الرجوع للخروج"));
+                    liveVideoW = mp.getVideoWidth(); liveVideoH = mp.getVideoHeight();
+                    mp.setOnVideoSizeChangedListener(new android.media.MediaPlayer.OnVideoSizeChangedListener() {
+                        @Override public void onVideoSizeChanged(android.media.MediaPlayer m, int w, int h) {
+                            liveVideoW = w; liveVideoH = h; applyLiveScale();
+                        }
+                    });
+                    applyLiveScale();
                     liveVideo.start();
                 }
             });
@@ -1631,11 +1732,45 @@ public class MainActivity extends Activity {
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             if (!phoneMode) liveVideo.requestFocus();
         }
+        // Fullscreen + fill controls (v1.10.6), remote and touch.
+        LinearLayout liveCtl = Ui.row(this);
+        liveFsBtn = Ui.button(this, Lang.s("ملء الشاشة"), 12);
+        liveFsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (liveFullscreen) exitLiveFullscreen(); else enterLiveFullscreen();
+            }
+        });
+        liveFillBtn = Ui.button(this, Lang.s(liveFill
+                ? "ملء مستطيل العرض ✓" : "احتواء الصورة كاملة"), 12);
+        liveFillBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                liveFill = !liveFill;
+                liveFillBtn.setText(Lang.s(liveFill
+                        ? "ملء مستطيل العرض ✓" : "احتواء الصورة كاملة"));
+                applyLiveScale();
+            }
+        });
+        liveCtl.addView(liveFsBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+        liveCtl.addView(liveFillBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+        content.addView(liveCtl);
+        // Exit-fullscreen button overlaid on the video itself.
+        liveExitFsBtn = Ui.button(this, Lang.s("خروج من ملء الشاشة"), 12);
+        liveExitFsBtn.setVisibility(View.GONE);
+        liveExitFsBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { exitLiveFullscreen(); }
+        });
+        FrameLayout.LayoutParams exitLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, phoneMode ? 50 : 44));
+        exitLp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        exitLp.setMargins(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 14));
+        stage.addView(liveExitFsBtn, exitLp);
         Button ytBtn = Ui.button(this, Lang.s("تشغيل عبر يوتيوب (بديل رسمي)"), 12);
         ytBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                boolean wasFs = liveFullscreen;
                 stopLive();
                 stage.removeAllViews();
+                liveIsYt = true;
                 liveWeb = new WebView(MainActivity.this);
                 WebSettings ws = liveWeb.getSettings();
                 ws.setJavaScriptEnabled(true);
@@ -1666,6 +1801,15 @@ public class MainActivity extends Activity {
                 liveWeb.loadUrl(yt + sep + "mute=1&playsinline=1&rel=0");
                 stage.addView(liveWeb, new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                if (liveExitFsBtn != null) {
+                    FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.WRAP_CONTENT, Ui.dp(MainActivity.this, phoneMode ? 50 : 44));
+                    elp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+                    elp.setMargins(Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 8),
+                            Ui.dp(MainActivity.this, 8), Ui.dp(MainActivity.this, 14));
+                    stage.addView(liveExitFsBtn, elp);
+                }
+                if (wasFs) enterLiveFullscreen(); else applyLiveScale();
                 status.setText(Lang.s("البث عبر يوتيوب يبدأ صامتًا؛ اضغط أيقونة الصوت في المشغّل لتشغيل الصوت"));
             }
         });
@@ -1989,6 +2133,7 @@ public class MainActivity extends Activity {
             final int idx = i;
             final Api.AdhkarItem it = items.get(i);
             LinearLayout panel = Ui.panel(this, it.number == hisnFocusItem && it.chapterId > 0);
+            ornament2(panel);
             String meta = (it.chapterId > 0 ? Lang.s("ذكر رقم ") + it.number : String.valueOf(idx + 1))
                     + Lang.s(" - التكرار: ") + it.repeat
                     + (it.audioUrl != null && !it.audioUrl.isEmpty() ? Lang.s(" - يوجد صوت") : Lang.s(" - نص فقط"));
@@ -2296,6 +2441,7 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 6)));
         String[] dua = Ramadan.duaForToday();
         LinearLayout duaPanel = Ui.panel(this, false);
+        ornament2(duaPanel);
         duaPanel.addView(Ui.text(this, Lang.s("دعاء وتشجيع اليوم"), 17, Ui.GOLD, true));
         ramadanDuaText = Ui.text(this, dua[0], 19, Ui.TEXT, false);
         duaPanel.addView(ramadanDuaText);
@@ -2481,7 +2627,7 @@ public class MainActivity extends Activity {
         TextView dlTitle = Ui.text(this, Lang.s("تحميل التطبيق على الهاتف"), 14, Ui.GOLD, true);
         dlTitle.setGravity(Gravity.CENTER);
         dl.addView(dlTitle);
-        dl.addView(qrImage(DOWNLOAD_QR_URL, phoneMode ? 176 : 210));
+        dl.addView(qrImage(DOWNLOAD_QR_URL, phoneMode ? 176 : 240));
         TextView dlText = body(Lang.s("امسح الباركود بكاميرا هاتفك لتحميل أحدث نسخة من التطبيق على هاتف أندرويد مباشرة، ثم ثبّتها."));
         dlText.setGravity(Gravity.CENTER);
         dl.addView(dlText);
@@ -2492,8 +2638,8 @@ public class MainActivity extends Activity {
         rcTitle.setGravity(Gravity.CENTER);
         rc.addView(rcTitle);
         if (started) {
-            rc.addView(qrImage(server.pairingUrl(), phoneMode ? 176 : 210));
-            TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + server.pin(), 18, Ui.GOLD, true);
+            rc.addView(qrImage(server.pairingUrl(), phoneMode ? 176 : 240));
+            TextView pinText = Ui.text(this, Lang.s("رمز PIN: ") + server.pin(), 20, Ui.GOLD, true);
             pinText.setGravity(Gravity.CENTER);
             rc.addView(pinText);
             TextView addr = body(Lang.s("امسح الباركود بهاتفك لفتح صفحة التحكم (أسهم، OK، رجوع، تشغيل/إيقاف، صوت، بحث) دون تثبيت أي تطبيق. أو افتح في متصفح الهاتف: ")
@@ -2829,6 +2975,15 @@ public class MainActivity extends Activity {
 
     private void screenSettings() {
         content.addView(heading(Lang.t(this, "settings")));
+        // v1.10.6: QR entry first in Settings, no hidden scrolling.
+        Button phoneTopBtn = Ui.button(this, Lang.s("التحكم والتحميل بالهاتف (باركود)"), 14);
+        Ui.accent(phoneTopBtn);
+        phoneTopBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { show("phone", true); }
+        });
+        content.addView(phoneTopBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, phoneMode ? 56 : 48), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("امسح الباركود بهاتفك لتحميل التطبيق على هاتف أندرويد، أو للتحكم بالرسيفر من الهاتف وهو على نفس شبكة الواي فاي.")));
         final String[] langCodes = {"ar", "en", "fr"};
         final String[] langLabels = {"العربية", "English", "Français"};
         final Button langBtn = Ui.button(this,
@@ -2872,12 +3027,6 @@ public class MainActivity extends Activity {
         content.addView(sadaqah);
         content.addView(body(GateMonitor.summaryArabic(this)));
         content.addView(muted(Lang.s("التطبيق متاح للجميع ويعمل على جميع الأجهزة دون حصر على جهاز معين.")));
-        Button phoneBtn = Ui.button(this, Lang.s("التحكم والتحميل بالهاتف (باركود)"), 13);
-        phoneBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { show("phone", true); }
-        });
-        content.addView(phoneBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
-        content.addView(muted(Lang.s("امسح الباركود بهاتفك لتحميل التطبيق على هاتف أندرويد، أو للتحكم بالرسيفر من الهاتف وهو على نفس شبكة الواي فاي.")));
         if (phoneMode) {
             Button linkBtn = Ui.button(this, Lang.s("الربط بالشاشة (تتبّع ومزامنة)"), 13);
             linkBtn.setOnClickListener(new View.OnClickListener() {

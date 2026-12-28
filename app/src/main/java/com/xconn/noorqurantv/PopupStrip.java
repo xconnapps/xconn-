@@ -85,6 +85,12 @@ public final class PopupStrip {
         col.addView(goldLine(ctx, opacity));
         frame.addView(col, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, HEIGHT_DP)));
+        // Shape-1 frame (Ali): lattice bands top/bottom and a sun
+        // medallion at each end turning in place while the strip is
+        // shown. Pure overlay: never blocks the buttons/ticker.
+        frame.addView(new OrnamentFrames.FrameView(ctx, OrnamentFrames.SHAPE1, false),
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, Ui.dp(ctx, HEIGHT_DP)));
         return frame;
     }
 
