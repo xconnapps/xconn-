@@ -70,6 +70,9 @@ public final class Player {
     private static String attemptDetail = "";
     private static String attemptLog = "";
     private static Runnable attemptTimeout;
+    private static Runnable stallWatchdog;
+    private static int stallLastPos = -1;
+    private static int stallChecks = 0;
     private static final long ATTEMPT_TIMEOUT_MS = 12000L;
     private static final long MAX_DOWNLOAD_BYTES = 96L * 1024L * 1024L;
 
@@ -212,6 +215,61 @@ public final class Player {
         };
         MAIN.postDelayed(attemptTimeout, ATTEMPT_TIMEOUT_MS);
     }
+    private static void cancelStallWatchdog() {
+        if (stallWatchdog != null) {
+            MAIN.removeCallbacks(stallWatchdog);
+            stallWatchdog = null;
+        }
+        stallLastPos = -1;
+        stallChecks = 0;
+    }
+    /**
+     * v1.10.17: after onPrepared the old code had no watchdog, so
+     * a stream that started (counter counting) then stalled/died
+     * silently reset to zero on the next attempt or hung. If the
+     * position does not advance for ~15s while playing, abandon
+     * this attempt and continue on the next source from the same
+     * position, so sound continues and the counter does not
+     * return to zero.
+     */
+    private static void startStallWatchdog(final Context a, final int gen) {
+        cancelStallWatchdog();
+        stallWatchdog = new Runnable() {
+            @Override public void run() {
+                if (gen != generation || mp == null) return;
+                try {
+                    if (mp.isPlaying()) {
+                        int pos = mp.getCurrentPosition();
+                        int dur = mp.getDuration();
+                        if (pos == stallLastPos && dur > 0
+                                && pos < dur - 2000) {
+                            if (++stallChecks >= 3) {
+                                noteDetail("stall at " + pos + "ms");
+                                logAttempt(a, "stalled at " + pos
+                                        + "ms, trying next source");
+                                if (pos > 3000)
+                                    pendingStartMs = Math.max(pendingStartMs, pos);
+                                cancelStallWatchdog();
+                                release();
+                                attemptIdx++;
+                                startAttempt(a, gen);
+                                return;
+                            }
+                        } else {
+                            stallChecks = 0;
+                            stallLastPos = pos;
+                        }
+                    } else {
+                        stallChecks = 0;
+                        stallLastPos = -1;
+                    }
+                } catch (Throwable ignored) {}
+                MAIN.postDelayed(this, 5000L);
+            }
+        };
+        MAIN.postDelayed(stallWatchdog, 5000L);
+    }
+
     private static String swapScheme(String u) {
         if (u == null) return null;
         if (u.startsWith("https://")) return "http://" + u.substring(8);
@@ -237,15 +295,23 @@ public final class Player {
         List<String> list = new ArrayList<>();
         List<String> labels = new ArrayList<>();
         // v1.10.16 (Ali): playback ONLY from his two sources,
-        // failing over between them. Assabile first: its
-        // media.assabile.com MP3s are direct (206, ranges).
-        // SurahQuran second via the exact link its own page
-        // publishes (data-base); that endpoint redirects, so
-        // resolve it in-app first, then the raw link, then a
-        // download through the app connection. No MP3Quran or
-        // Islamic Network catalogue attempt remains.
+        // failing over between them. No MP3Quran or Islamic
+        // Network catalogue attempt remains.
+        // v1.10.17 (Ali: the new sources work on the website but
+        // not in the app; rewrite the player to fetch the links
+        // and work): links tested healthy server-side (206 to
+        // every User-Agent; SurahQuran 302+301 redirects to a
+        // 206 CDN; both hosts Cloudflare, TLS 1.2+ only), so the
+        // receiver's native player stack is what fails. The app
+        // now fetches the audio itself like a browser and
+        // re-serves it locally (AudioProxy) FIRST for both
+        // sources; direct/resolve/download attempts stay after.
         String assabile = r.audioUrlAssabile(surahNumber);
         String surahQuran = r.audioUrlSurahQuran(surahNumber);
+        addAttempt(list, labels, "assabile-proxy",
+                AudioProxy.localUrl(assabile, "https://ar.assabile.com/quran"));
+        addAttempt(list, labels, "surahquran-proxy",
+                AudioProxy.localUrl(surahQuran, "https://surahquran.com/qura.html"));
         addAttempt(list, labels, "assabile", assabile);
         if (surahQuran != null) {
             addAttempt(list, labels, "surahquran-resolve", "resolve:" + surahQuran);
@@ -287,6 +353,11 @@ public final class Player {
         requestFocus(a);
         List<String> list = new ArrayList<>();
         List<String> labels = new ArrayList<>();
+        // v1.10.17: same in-app fetch + local re-serve first for
+        // plain audio files (never for HLS/live streams, whose
+        // relative segments a file proxy would break).
+        if (url != null && url.toLowerCase().contains(".mp3"))
+            addAttempt(list, labels, "proxy", AudioProxy.localUrl(url, ""));
         addAttempt(list, labels, "direct", url);
         addAttempt(list, labels, "resolve-redirect", "resolve:" + url);
         // Download fallback only for files, never for live streams.
@@ -389,6 +460,7 @@ public final class Player {
                     }
                     player.start();
                     cancelAttemptTimeout();
+                    startStallWatchdog(a, gen);
                     lastError = "";
                     attemptDetail = "";
                     logAttempt(a, "playing");
@@ -435,7 +507,19 @@ public final class Player {
                 // v1.10.14: try the next fallback before giving up;
                 // keep the exact codes for the final message/log.
                 noteDetail("player what=" + what + " extra=" + extra);
-                logAttempt(a, "player error what=" + what + " extra=" + extra);
+                logAttempt(a, "player error what=" + what + " extra=" + extra
+                        + (AudioProxy.lastError().isEmpty() ? ""
+                           : " [" + AudioProxy.lastError() + "]"));
+                // v1.10.17 (Ali: the counter starts then returns
+                // to zero with no sound): playback had begun and
+                // then failed, resetting the counter each attempt.
+                // Resume the next source from where this one died
+                // instead of restarting at zero.
+                try {
+                    int pos = player.getCurrentPosition();
+                    if (pos > 3000) pendingStartMs = Math.max(pendingStartMs, pos);
+                } catch (Throwable ignored) {}
+                cancelStallWatchdog();
                 release();
                 attemptIdx++;
                 startAttempt(a, gen);
@@ -642,6 +726,7 @@ public final class Player {
     }
 
     public static void release() {
+        cancelStallWatchdog();
         if (mp != null) { try { mp.release(); } catch (Throwable ignored) {} mp = null; }
         preparing = false;
     }
