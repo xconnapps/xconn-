@@ -11,9 +11,14 @@ import android.view.View;
 
 /**
  * News-ticker text (v1.8.1): a single line that scrolls horizontally
- * like a TV news channel ticker. Arabic text travels rightwards
- * (start of the sentence enters first, then the rest follows), holds
- * briefly, and loops. Short text that fits is shown static, centred.
+ * like a TV news channel ticker. Direction follows the UI language
+ * (v1.10.7, Ali): Arabic reads right-to-left (sentence start at the
+ * right edge, text travels rightwards revealing the rest), while
+ * English/French read left-to-right (sentence start at the left
+ * edge, text travels leftwards revealing the rest) — the exact
+ * mirror. Holds briefly at both ends and loops. Short text that
+ * fits is shown static, centred. Any Arabic original inside the
+ * text keeps its own right-to-left shaping via bidi rendering.
  */
 public class TickerTextView extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -23,6 +28,7 @@ public class TickerTextView extends View {
     private float speedPxPerSec;
     private long startAt = 0;
     private boolean running = false;
+    private boolean rtl = true;
 
     private final Runnable frame = new Runnable() {
         @Override public void run() {
@@ -41,6 +47,7 @@ public class TickerTextView extends View {
         paint.setTypeface(Fonts.quranBold(ctx));
         paint.setShadowLayer(3f, 0f, 1f, 0xCC000000);
         speedPxPerSec = Ui.dp(ctx, 42); // slow default; Prefs overrides
+        rtl = Lang.rtl(ctx);
     }
 
     public void setSpeedDpPerSec(int dpPerSec) {
@@ -89,7 +96,15 @@ public class TickerTextView extends View {
             canvas.drawText(text, w / 2f, baseline, paint);
             return;
         }
-        // Scroll: hold, travel rightwards revealing the rest, hold, loop.
+        // Language may switch while the strip is on screen: adopt the
+        // new direction immediately and restart the cycle from the
+        // sentence start.
+        boolean nowRtl = Lang.rtl(getContext());
+        if (nowRtl != rtl) {
+            rtl = nowRtl;
+            startAt = SystemClock.uptimeMillis();
+        }
+        // Scroll: hold, travel revealing the rest, hold, loop.
         float distance = textWidth - avail + Ui.dp(getContext(), 70);
         long travelMs = (long) (distance / Math.max(1f, speedPxPerSec) * 1000f);
         long holdStart = 1000, holdEnd = 700;
@@ -99,10 +114,18 @@ public class TickerTextView extends View {
         if (t < holdStart) shift = 0;
         else if (t < holdStart + travelMs) shift = distance * (t - holdStart) / (float) travelMs;
         else shift = distance;
-        paint.setTextAlign(Paint.Align.RIGHT);
         canvas.save();
         canvas.clipRect(0, 0, w, h);
-        canvas.drawText(text, w - pad + shift, baseline, paint);
+        if (rtl) {
+            // Arabic: start at the right edge, travel rightwards.
+            paint.setTextAlign(Paint.Align.RIGHT);
+            canvas.drawText(text, w - pad + shift, baseline, paint);
+        } else {
+            // English/French: start at the left edge, travel
+            // leftwards — reading progresses left to right.
+            paint.setTextAlign(Paint.Align.LEFT);
+            canvas.drawText(text, pad - shift, baseline, paint);
+        }
         canvas.restore();
     }
 }
