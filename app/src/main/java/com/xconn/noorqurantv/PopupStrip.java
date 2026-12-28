@@ -49,7 +49,7 @@ public final class PopupStrip {
         chip.setBackgroundColor(Color.argb(170, 36, 28, 14));
         chip.setPadding(Ui.dp(ctx, 7), Ui.dp(ctx, 3), Ui.dp(ctx, 7), Ui.dp(ctx, 3));
         chip.addView(Ui.logoMark(ctx, 24));
-        TextView t = Ui.text(ctx, title, 12, Ui.GOLD, true);
+        TextView t = Ui.text(ctx, title, 11, Ui.GOLD, true);
         t.setSingleLine(true);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         t.setMaxWidth(Ui.dp(ctx, 230));
@@ -57,8 +57,9 @@ public final class PopupStrip {
         chip.addView(t);
         row.addView(chip);
 
-        // Scrolling ticker text.
-        TickerTextView ticker = new TickerTextView(ctx, 15, Ui.TEXT);
+        // Scrolling ticker text. v1.10.6 (Ali): smaller font, 12sp
+        // (was 15) so the strip reads finer while staying legible on TV.
+        TickerTextView ticker = new TickerTextView(ctx, 12, Ui.TEXT);
         ticker.setSpeedDpPerSec(Prefs.tickerSpeedDp(ctx));
         String text = body == null || body.trim().isEmpty() ? title : body;
         ticker.setTickerText(text);
@@ -103,7 +104,7 @@ public final class PopupStrip {
     }
 
     private static Button tinyButton(Context ctx, String label) {
-        Button b = Ui.button(ctx, label, 11);
+        Button b = Ui.button(ctx, label, 10);
         b.setMinHeight(Ui.dp(ctx, 30));
         b.setMinimumHeight(Ui.dp(ctx, 30));
         b.setPadding(Ui.dp(ctx, 9), Ui.dp(ctx, 1), Ui.dp(ctx, 9), Ui.dp(ctx, 1));

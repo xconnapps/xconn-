@@ -41,8 +41,22 @@ public final class Data {
     public static final class City {
         public final String name, country, tz;
         public final double lat, lon;
+        // Optional localized names from the offline city database
+        // (Cities.java); empty for the curated list, whose names are
+        // translated through Lang instead. Not serialized: the saved /
+        // synced form stays name|country|lat|lon|tz as before.
+        public String nameEn = "", countryEn = "", countryFr = "", admin = "";
         public City(String n, String c, double la, double lo, String t) { name=n; country=c; lat=la; lon=lo; tz=t; }
-        public String label() { return Lang.s(name) + " - " + Lang.s(country); }
+        public String displayName() {
+            if (!nameEn.isEmpty() && !Lang.AR.equals(Lang.current())) return nameEn;
+            return Lang.s(name);
+        }
+        public String displayCountry() {
+            if (Lang.EN.equals(Lang.current()) && !countryEn.isEmpty()) return countryEn;
+            if (Lang.FR.equals(Lang.current()) && !countryFr.isEmpty()) return countryFr;
+            return Lang.s(country);
+        }
+        public String label() { return displayName() + " - " + displayCountry(); }
         public String serialize() { return name + "|" + country + "|" + lat + "|" + lon + "|" + tz; }
         public static City parse(String s) {
             if (s == null) return null;

@@ -75,10 +75,12 @@ public final class Prefs {
         int v = sp(c).getInt("popup_opacity_v2", 55);
         return Math.max(30, Math.min(100, v));
     }
-    // News-ticker scroll speed: 0 slow, 1 medium (default), 2 fast.
+    // News-ticker scroll speed: 0 slow (default since v1.10.6, Ali's
+    // request), 1 medium, 2 fast. A speed the user explicitly saved
+    // in Settings is respected; only the unset default became slow.
     public static int tickerSpeedMode(Context c) {
-        int v = sp(c).getInt("ticker_speed_mode", 1);
-        return (v >= 0 && v <= 2) ? v : 1;
+        int v = sp(c).getInt("ticker_speed_mode", 0);
+        return (v >= 0 && v <= 2) ? v : 0;
     }
     public static int tickerSpeedDp(Context c) {
         int m = tickerSpeedMode(c);

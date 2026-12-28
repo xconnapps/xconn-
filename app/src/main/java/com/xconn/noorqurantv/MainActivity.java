@@ -2391,22 +2391,70 @@ public class MainActivity extends Activity {
                 content.removeAllViews(); currentScreen = "city"; screenCity(box.getText().toString());
             }
         });
-        String q = Api.normalize(filter);
-        GridLayout g = grid(5);
-        java.util.List<View> items = new ArrayList<>();
-        for (final Data.City c : Data.cities()) {
-            if (!q.isEmpty() && !Api.normalize(c.name + " " + c.country).contains(q)) continue;
-            items.add(cardButton(c.name, c.country, new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    Prefs.setCity(MainActivity.this, c);
-                    Scheduler.scheduleAll(MainActivity.this);
-                    toast(Lang.s("تم اختيار ") + c.label());
-                    history.clear(); show("home", false);
-                }
-            }));
-        }
-        addGridItems(g, items, 52);
+        final GridLayout g = grid(5);
         content.addView(g);
+        final String q = Cities.norm(filter);
+        if (q.isEmpty()) {
+            // Quick picks first; the full offline database (about
+            // 300k places in 245 countries) is searched by name.
+            content.addView(muted(Lang.s("ابحث بالعربية أو الإنجليزية في نحو 300 ألف مدينة وبلدة وقرية في 245 دولة، أو اختر من المدن الشائعة:")));
+            java.util.List<View> items = new ArrayList<>();
+            for (final Data.City c : Data.cities()) items.add(cityCard(c));
+            addGridItems(g, items, 52);
+            // Warm the database in the background for instant search.
+            io.execute(new Runnable() {
+                @Override public void run() { Cities.load(MainActivity.this); }
+            });
+            return;
+        }
+        final TextView loading = muted(Lang.s("جارٍ البحث في قاعدة المدن..."));
+        content.addView(loading);
+        io.execute(new Runnable() {
+            @Override public void run() {
+                Cities.load(MainActivity.this);
+                final java.util.List<Data.City> found = new ArrayList<>();
+                // Curated cities first (exact known names), then database.
+                for (Data.City c : Data.cities()) {
+                    if (Cities.norm(c.name + " " + c.country).contains(q)
+                            || Cities.norm(Lang.s(c.name)).contains(q)) found.add(c);
+                }
+                for (Data.City c : Cities.search(filter, 300)) {
+                    boolean dup = false;
+                    for (Data.City e : found) {
+                        if (Math.abs(e.lat - c.lat) < 0.05
+                                && Math.abs(e.lon - c.lon) < 0.05) { dup = true; break; }
+                    }
+                    if (!dup) found.add(c);
+                    if (found.size() >= 300) break;
+                }
+                ui.post(new Runnable() {
+                    @Override public void run() {
+                        if (!"city".equals(currentScreen)) return;
+                        loading.setText(found.isEmpty()
+                                ? Lang.s("لا نتائج. جرّب اسمًا آخر أو اسم الدولة.")
+                                : Lang.s("النتائج: ") + found.size()
+                                  + (found.size() >= 300
+                                     ? Lang.s(" (الأقرب والأكبر أولًا، دقّق البحث لنتائج أدق)") : ""));
+                        java.util.List<View> items = new ArrayList<>();
+                        for (final Data.City c : found) items.add(cityCard(c));
+                        addGridItems(g, items, 52);
+                    }
+                });
+            }
+        });
+    }
+
+    private Button cityCard(final Data.City c) {
+        String sub = c.displayCountry();
+        if (c.admin != null && !c.admin.isEmpty()) sub = c.admin + " - " + sub;
+        return cardButton(c.displayName(), sub, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Prefs.setCity(MainActivity.this, c);
+                Scheduler.scheduleAll(MainActivity.this);
+                toast(Lang.s("تم اختيار ") + c.label());
+                history.clear(); show("home", false);
+            }
+        });
     }
 
     private Button toggleButton(String label, boolean value, final String prefKey) {

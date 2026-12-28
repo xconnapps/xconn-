@@ -40,7 +40,7 @@ public class TickerTextView extends View {
         paint.setColor(color);
         paint.setTypeface(Fonts.quranBold(ctx));
         paint.setShadowLayer(3f, 0f, 1f, 0xCC000000);
-        speedPxPerSec = Ui.dp(ctx, 70);
+        speedPxPerSec = Ui.dp(ctx, 42); // slow default; Prefs overrides
     }
 
     public void setSpeedDpPerSec(int dpPerSec) {
