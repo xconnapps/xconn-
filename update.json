@@ -1,32 +1,29 @@
 {
-  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.14/XconnNoorQuranTV.apk",
-  "versionCode": 28,
-  "versionName": "1.10.14",
+  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.15/XconnNoorQuranTV.apk",
+  "versionCode": 29,
+  "versionName": "1.10.15",
   "mandatory": true,
   "releaseDate": "2026-12-28",
-  "sha256": "0d12e7371280a54eefbce1d90421e4eda20d4c6727481f9d1a96c3e7d6acf148",
-  "notesAr": "1.10.14: إصلاح عدم جلب الصوت («تعذّر»): روابط خوادم القرّاء صارت تحوّل كل ملف إلى خادم CDN جديد ومشغّل الرسيفر لا يتبع التحويل، فصار التطبيق يشغّل رابط CDN المباشر، وعند أي فشل يجرب تلقائيًا الرابط الأصلي وhttp وحلّ التحويل بنفسه وتنزيل الملف للكاش وتشغيله محليًا قبل إظهار أي خطأ، مع سبب أدق في الرسالة وآخر خطأ مسجل. وإصلاح إغلاق التطبيق عند النزول في أي صفحة والعودة صعودًا لأزرار القائمة الرئيسية الذي وجده علي بنفسه: صعود التركيز خارج المحتوى كان ينهار في فحص الأب. تحديث إجباري.",
-  "notesEn": "1.10.14: Fixed audio never arriving ('could not play'): reciter server links now redirect every file to a new CDN and receiver players refuse redirects, so the app plays the direct CDN URL, and on any failure automatically tries the original URL, http, resolving the redirect itself, and downloading to cache for local playback before showing any error, with a precise cause in the message and last-error log. Also fixed the app closing when focus moves up to Home during playback, found by Ali himself: focus climbing outside the content crashed in the parent check. Mandatory update.",
-  "notesFr": "1.10.14 : Correction de l'audio qui n'arrivait jamais : les liens des serveurs de récitateurs redirigent désormais chaque fichier vers un nouveau CDN que les lecteurs de récepteur refusent ; l'application lit donc l'URL CDN directe et, en cas d'échec, essaie automatiquement l'URL d'origine, http, la résolution de la redirection et le téléchargement en cache avant toute erreur, avec une cause précise. Correction aussi de la fermeture quand la sélection monte vers l'Accueil pendant la lecture, trouvée par Ali lui-même. Mise à jour obligatoire.",
+  "sha256": "4f30c9adc71428233371df7b852b6ad6d73a7f62fe02973b1053e6c3dc1567df",
+  "notesAr": "1.10.15: صفحة مشغّل الآية والتتبّع في صفحة واحدة على الرسيفر: أزرار التحكم صف واحد صغير في الأعلى ومربع الآية أكبر يملأ بقية الشاشة بخط أكبر دون نزول لأسفل من أجل التتبّع. وإصلاح إغلاق التطبيق عند تحريك المؤشر سريعًا: أُزيلت حركة التكبير والظل عند كل تغيير تركيز، وإطار الزخرفة لا يبدأ إلا بعد استقرار التحديد، وزخرفة الخلفية تتوقف أثناء التمرير السريع، وفحص الصعود للقائمة لا يمسح كل البطاقات إلا قرب الأعلى. وباركود الربط والتحميل بالهاتف يُرسم الآن مباشرة على الشاشة بمولّد داخل التطبيق فيظهر كبيرًا دائمًا والنص أسفله فقط. تحديث إجباري.",
+  "notesEn": "1.10.15: Player/tracking page fits one screen on the receiver: controls are one small row at the top and the ayah box is larger, filling the rest of the screen with bigger type, no scrolling down for tracking. Fixed the app closing when moving the cursor fast: removed per-focus scale/shadow animation, the ornate frame starts only after focus settles, background ornament pauses during fast scrolling, and the up-to-menu check no longer scans all cards except near the top. Phone link/download barcodes are now drawn directly on screen by an in-app generator, always large, with the written link below only. Mandatory update.",
+  "notesFr": "1.10.15 : La page lecteur/suivi tient sur un seul écran du récepteur : contrôles en une petite rangée en haut, cadre du verset plus grand remplissant le reste de l'écran, sans défilement. Correction de la fermeture lors d'un déplacement rapide du curseur : suppression de l'animation d'échelle/ombre à chaque focus, cadre ornemental après stabilisation du focus, ornement de fond en pause pendant le défilement rapide. Les codes-barres de liaison/téléchargement sont dessinés directement à l'écran par un générateur intégré, toujours grands, texte en dessous seulement. Mise à jour obligatoire.",
   "changelogAr": [
-    "سبب عدم جلب الصوت: روابط serverN.mp3quran.net صارت ترد بتحويل 301 إلى cdn.mp3quran.net لكل ملف، ومشغّل الرسيفر لا يتبع التحويل فيفشل بـ«تعذّر»؛ صار الرابط المباشر على CDN هو المشغَّل أولًا (مختبر: 302 من 303 تلاوات تعمل مباشرة)",
-    "بدائل تلقائية عند فشل التشغيل: الرابط الأصلي، ثم http، ثم حلّ التحويل داخل التطبيق وتشغيل الرابط النهائي، ثم تنزيل الملف إلى كاش التطبيق وتشغيله محليًا؛ لا تظهر «تعذّر» إلا بعد استنفادها كلها",
-    "رسالة الخطأ و«آخر خطأ مسجل» يعرضان رمز خطأ المشغّل وحالة HTTP للبدائل",
-    "إصلاح إغلاق التطبيق عند النزول في جميع الصفحات والعودة صعودًا لأزرار القائمة الرئيسية (وجده علي بنفسه): فحص انتماء التركيز للمحتوى كان يحوّل أب أعلى واجهة قسرًا فينهار عند ضغط صعود والتركيز على القائمة العلوية؛ صُحّح وحُمي مسار تنقل التركيز كله",
+    "صفحة المشغّل على الرسيفر: أزرار التحكم (السابقة/تشغيل/التالية/قراءة السورة/التعتيم/ملء الشاشة/المفضلة) صف واحد صغير مدمج في الأعلى، ومربع الآية والتتبّع أكبر يملأ بقية الشاشة بخط آية أكبر، كل شيء في صفحة واحدة دون نزول أو تمرير؛ الهاتف دون كسر",
+    "إغلاق تحريك المؤشر سريعًا: كل تغيير تركيز كان يبدأ حركة تكبير ويبدّل الظل، وإطار زخرفة دوّار لكل زر يمر عليه المؤشر، وزخرفة خلفية بملء الشاشة، وفحص صعود يمسح مئات البطاقات عند كل تكرار مفتاح؛ أُزيلت الحركة والظل وأصوات التركيز، والإطار يبدأ بعد استقرار التحديد 180ms وبمعدل أبطأ، والزخرفة تتوقف أثناء التمرير، والفحص قرب الأعلى فقط",
+    "الباركود: مولّد QR داخل التطبيق يرسم الباركودين (التحميل والاقتران) مباشرة على الشاشة كبيرين دون صورة وسيطة، مختبر التوليد على الحاسوب (37 و33 وحدة)، والنص أسفله فقط",
     "لا عودة لخدمة التشغيل الأمامية ولا أي تغيير صوتي من 1.10.12"
   ],
   "changelogEn": [
-    "Audio cause: serverN.mp3quran.net links now 301-redirect every file to cdn.mp3quran.net and receiver players refuse redirects; the direct CDN URL is now played first (tested: 302 of 303 recitations work directly)",
-    "Automatic fallbacks on playback failure: original URL, then http, then resolving the redirect in-app and playing the final URL, then downloading to the app cache and playing locally; no error shown until all are exhausted",
-    "Error message and last-error log show the player error codes and HTTP status of the attempts",
-    "Fixed the app closing when focus moves up to Home during playback (found by Ali himself): the focus-ancestry check force-cast the top view's parent and crashed on Up while focus was on the top menu; fixed and the whole focus-navigation path guarded",
+    "Receiver player page: controls (previous/play/next/read surah/dim/fullscreen/favorite) in one small compact row at the top, ayah/tracking box larger filling the rest of the screen with bigger ayah type, everything on one page with no scrolling; phone unbroken",
+    "Fast-cursor closing: every focus change started a scale animator and toggled shadow, a rotating ornate frame per passed button, full-screen background ornament, and an up-check scanning hundreds of cards per key repeat; animation/shadow/focus sounds removed, frame starts after 180ms focus settle at a slower rate, ornament pauses while scrolling, scan only near the top",
+    "Barcode: in-app QR generator draws both barcodes (download and pairing) directly on screen, large, with no intermediate bitmap; generation tested on computer (37 and 33 modules), written link below only",
     "No return of the foreground playback service or any 1.10.12 audio change"
   ],
   "changelogFr": [
-    "Cause audio : les liens serverN.mp3quran.net redirigent désormais (301) chaque fichier vers cdn.mp3quran.net, refusé par les lecteurs de récepteur ; l'URL CDN directe est lue en premier (302 récitations sur 303 testées)",
-    "Alternatives automatiques en cas d'échec : URL d'origine, http, résolution de la redirection dans l'application, puis téléchargement en cache et lecture locale ; aucune erreur avant épuisement",
-    "Le message d'erreur et le dernier journal affichent les codes du lecteur et le statut HTTP",
-    "Correction de la fermeture quand la sélection monte vers l'Accueil pendant la lecture (trouvée par Ali) : le contrôle d'ascendance du focus convertissait de force le parent supérieur et plantait ; corrigé et chemin protégé",
+    "Page lecteur du récepteur : contrôles en une petite rangée compacte en haut, cadre du verset plus grand remplissant le reste de l'écran, tout sur une page sans défilement ; téléphone inchangé",
+    "Fermeture au déplacement rapide : chaque changement de focus lançait une animation d'échelle et basculait l'ombre, cadre rotatif par bouton traversé, ornement plein écran et scan de centaines de cartes par répétition ; animation/ombre/sons supprimés, cadre après 180 ms de focus stable, ornement en pause pendant le défilement, scan près du haut seulement",
+    "Code-barres : générateur QR intégré dessinant les deux codes (téléchargement et appairage) directement à l'écran, grands, sans image intermédiaire ; génération testée (37 et 33 modules), texte en dessous seulement",
     "Aucun retour du service de lecture au premier plan ni des changements audio de la 1.10.12"
   ]
 }

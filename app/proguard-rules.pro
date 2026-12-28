@@ -19,3 +19,7 @@
 -overloadaggressively
 -dontusemixedcaseclassnames
 -verbose
+
+# QR encoder must survive obfuscation untouched (v1.10.15).
+-keep class com.google.zxing.** { *; }
+-keep class com.xconn.noorqurantv.QrView { *; }

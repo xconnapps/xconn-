@@ -629,14 +629,15 @@ public class MainActivity extends Activity {
         if (phoneMode) {
             scroll.setVerticalScrollBarEnabled(true);
             scroll.setSmoothScrollingEnabled(true);
-            // Phone smoothness: pause the animated ornament while the
-            // user scrolls so frames go to the list, resume after.
-            scroll.setOnScrollChangeListener(new View.OnScrollChangeListener() {
-                @Override public void onScrollChange(View v, int x, int y, int ox, int oy) {
-                    if (ornamentView != null) ornamentView.pauseForScroll();
-                }
-            });
         }
+        // Pause the animated ornament while scrolling (phone touch
+        // and fast remote navigation on TV, v1.10.15) so frames go
+        // to focus movement, resume after.
+        scroll.setOnScrollChangeListener(new View.OnScrollChangeListener() {
+            @Override public void onScrollChange(View v, int x, int y, int ox, int oy) {
+                if (ornamentView != null) ornamentView.pauseForScroll();
+            }
+        });
         content = Ui.column(this);
         content.setPadding(0, Ui.dp(this, phoneMode ? 2 : 4), 0, Ui.dp(this, phoneMode ? 10 : 6));
         scroll.addView(content);
@@ -1208,7 +1209,20 @@ public class MainActivity extends Activity {
                 && scroll != null && content != null) {
             try {
                 View focused = getCurrentFocus();
-                if (focused != null && isDescendantOf(focused, scroll)) {
+                // v1.10.15: FocusFinder scans every focusable in the
+                // content (hundreds of cards); running it on every
+                // repeated UP key saturated the main thread during
+                // fast navigation. Only scan when the focused view
+                // is near the top of the visible scroll area, where
+                // "nothing above" is actually possible.
+                boolean nearTop = false;
+                if (focused != null) {
+                    int[] fl = new int[2]; int[] sl = new int[2];
+                    focused.getLocationOnScreen(fl);
+                    scroll.getLocationOnScreen(sl);
+                    nearTop = fl[1] - sl[1] < Ui.dp(this, 160);
+                }
+                if (nearTop && focused != null && isDescendantOf(focused, scroll)) {
                     View above = android.view.FocusFinder.getInstance()
                             .findNextFocus(scroll, focused, View.FOCUS_UP);
                     if (above == null) {
@@ -1998,12 +2012,22 @@ public class MainActivity extends Activity {
         LinearLayout panel = Ui.column(this);
         if (phoneMode) panel.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 8));
         else panel.setPadding(Ui.dp(this, 10), Ui.dp(this, 4), Ui.dp(this, 10), Ui.dp(this, 5));
-        TextView reciterTop = Ui.text(this, r.reciterName + "  •  " + r.subLabel(), phoneMode ? 14 : 12, Ui.GOLD, true);
+        // v1.10.15 (Ali, receiver photo): controls small at the top,
+        // ayah/tracking box as large as possible below, everything
+        // on one page with no scrolling down for tracking.
+        TextView reciterTop = Ui.text(this, phoneMode
+                ? r.reciterName + "  •  " + r.subLabel()
+                : r.reciterName + "  •  " + r.subLabel() + "  •  "
+                        + Lang.s("سورة ") + Lang.surahName(surah),
+                phoneMode ? 14 : 13, Ui.GOLD, true);
         reciterTop.setGravity(Gravity.CENTER);
+        reciterTop.setSingleLine(true);
         panel.addView(reciterTop);
-        TextView surahTop = Ui.text(this, Lang.s("سورة ") + Lang.surahName(surah), phoneMode ? 17 : 15, Ui.TEXT, true);
-        surahTop.setGravity(Gravity.CENTER);
-        panel.addView(surahTop);
+        if (phoneMode) {
+            TextView surahTop = Ui.text(this, Lang.s("سورة ") + Lang.surahName(surah), 17, Ui.TEXT, true);
+            surahTop.setGravity(Gravity.CENTER);
+            panel.addView(surahTop);
+        }
 
         lightProgress = new LightProgressView(this);
         lightProgress.setListener(new LightProgressView.Listener() {
@@ -2014,17 +2038,17 @@ public class MainActivity extends Activity {
             @Override public void onTogglePlay() { Player.savePosition(MainActivity.this); Player.toggle(); }
         });
         panel.addView(lightProgress, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 62 : 40)));
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 62 : 26)));
         timeLabel = muted("0:00 / 0:00");
         timeLabel.setGravity(Gravity.CENTER);
         panel.addView(timeLabel);
 
         LinearLayout row = Ui.row(this);
-        Button prev = Ui.button(this, Lang.t(this, "prev_surah"), 12);
+        Button prev = Ui.button(this, Lang.t(this, "prev_surah"), phoneMode ? 12 : 10);
         prev.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.previous(MainActivity.this); } });
-        playButton = Ui.button(this, Player.isPreparing() ? Lang.t(this, "loading") : (Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play")), phoneMode ? 14 : 12);
+        playButton = Ui.button(this, Player.isPreparing() ? Lang.t(this, "loading") : (Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play")), phoneMode ? 14 : 11);
         playButton.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.toggle(); } });
-        Button next = Ui.button(this, Lang.t(this, "next_surah"), 12);
+        Button next = Ui.button(this, Lang.t(this, "next_surah"), phoneMode ? 12 : 10);
         next.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.next(MainActivity.this); } });
         final String favKey = "audio:" + r.code + ":" + surah;
         final Button fav = Ui.button(this, Prefs.isFavorite(this, favKey) ? "★" : "☆", 14);
@@ -2034,7 +2058,7 @@ public class MainActivity extends Activity {
                 fav.setText(added ? "★" : "☆");
             }
         });
-        Button read = Ui.button(this, Lang.t(this, "read_surah"), phoneMode ? 12 : 11);
+        Button read = Ui.button(this, Lang.t(this, "read_surah"), phoneMode ? 12 : 10);
         read.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { selectedSurah = Player.surah() > 0 ? Player.surah() : selectedSurah; show("reading", true); }
         });
@@ -2048,14 +2072,13 @@ public class MainActivity extends Activity {
             row2.addView(fav, Ui.weightLp(0.5f, Ui.dp(this, 3)));
             panel.addView(row2);
         } else {
-            row.addView(read, Ui.weightLp(1, Ui.dp(this, 3)));
-            row.addView(fav, Ui.weightLp(0.5f, Ui.dp(this, 3)));
-            panel.addView(row);
+            row.addView(read, Ui.weightLp(1, Ui.dp(this, 2)));
+            // fav joins the single compact TV row below, after dim/fs
         }
 
         LinearLayout row2 = Ui.row(this);
         final Button dimBtn = Ui.button(this, Lang.s("تعتيم") + ": "
-                + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), phoneMode ? 12 : 11);
+                + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), phoneMode ? 12 : 10);
         dimBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean now = !Prefs.readingDimOn(MainActivity.this);
@@ -2068,7 +2091,7 @@ public class MainActivity extends Activity {
             }
         });
         final Button fsBtn = Ui.button(this, Lang.s("ملء الشاشة") + ": "
-                + (Prefs.playerFullscreenOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), phoneMode ? 12 : 11);
+                + (Prefs.playerFullscreenOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), phoneMode ? 12 : 10);
         fsBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean now = !Prefs.playerFullscreenOn(MainActivity.this);
@@ -2078,9 +2101,25 @@ public class MainActivity extends Activity {
                 if (now) enterPlayerFullscreen();
             }
         });
-        row2.addView(dimBtn, Ui.weightLp(1, Ui.dp(this, 3)));
-        row2.addView(fsBtn, Ui.weightLp(1, Ui.dp(this, 3)));
-        panel.addView(row2);
+        if (phoneMode) {
+            row2.addView(dimBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+            row2.addView(fsBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+            panel.addView(row2);
+        } else {
+            // One small compact control row at the top on TV:
+            // prev / play / next / read / dim / fullscreen / fav.
+            row.addView(dimBtn, Ui.weightLp(1, Ui.dp(this, 2)));
+            row.addView(fsBtn, Ui.weightLp(1, Ui.dp(this, 2)));
+            row.addView(fav, Ui.weightLp(0.45f, Ui.dp(this, 2)));
+            Button[] tvBtns = {prev, playButton, next, read, dimBtn, fsBtn, fav};
+            for (Button b : tvBtns) {
+                b.setMinHeight(Ui.dp(this, 30));
+                b.setMinimumHeight(Ui.dp(this, 30));
+                b.setPadding(Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2));
+                b.setSingleLine(true);
+            }
+            panel.addView(row);
+        }
         // v1.10.13: clear audio-failure message + retry, in-screen.
         if (!Player.lastError().isEmpty() && !Player.isPlaying()
                 && !Player.isPreparing()) {
@@ -2117,8 +2156,11 @@ public class MainActivity extends Activity {
         trackText.setPadding(Ui.dp(this, 8), Ui.dp(this, phoneMode ? 6 : 3), Ui.dp(this, 8), Ui.dp(this, phoneMode ? 6 : 3));
         trackScroll.addView(trackText, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-        ayahCol.addView(trackScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 148 : 76)));
+        ayahCol.addView(trackScroll, phoneMode
+                ? new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 148))
+                : new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         translationText = Ui.text(this, "", phoneMode ? 13 : 11, Ui.MUTED, false);
         translationText.setGravity(Gravity.CENTER);
         translationText.setVisibility(Lang.translationId(this) > 0 ? View.VISIBLE : View.GONE);
@@ -2126,13 +2168,33 @@ public class MainActivity extends Activity {
         ayahFrame.addView(ayahCol);
         ayahFrame.addView(new OrnamentFrames.FrameView(this, OrnamentFrames.SHAPE2, true), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        panel.addView(ayahFrame, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 2)));
-        panelFrame.addView(panel);
+        if (phoneMode) {
+            panel.addView(ayahFrame, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 2)));
+        } else {
+            LinearLayout.LayoutParams afLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
+            afLp.setMargins(Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
+            panel.addView(ayahFrame, afLp);
+        }
+        panelFrame.addView(panel, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                phoneMode ? FrameLayout.LayoutParams.WRAP_CONTENT
+                        : FrameLayout.LayoutParams.MATCH_PARENT));
         panelFrame.addView(new PopupBorderView(this), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        content.addView(panelFrame, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 4)));
+        if (phoneMode) {
+            content.addView(panelFrame, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 4)));
+        } else {
+            // Fill the viewport height (scroll fillViewport is on for
+            // TV) so the ayah box takes all remaining space and the
+            // page never needs scrolling.
+            LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
+            pfLp.setMargins(Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2));
+            content.addView(panelFrame, pfLp);
+        }
         // v1.10.13: audio first and immediately; ayah/word tracking
         // (network + parsing) is deferred until playback has had
         // time to start, and its failure can never affect audio.
@@ -2331,9 +2393,9 @@ public class MainActivity extends Activity {
             return;
         }
         // Smaller type for long ayahs so they fit/scroll elegantly in the box.
-        float sp = words.size() <= 12 ? 30f : words.size() <= 30 ? 26f
-                : words.size() <= 65 ? 22f : 19f;
-        if (phoneMode) sp -= 5f; // phone: ayah fits without a huge box
+        float sp = words.size() <= 12 ? 34f : words.size() <= 30 ? 30f
+                : words.size() <= 65 ? 25f : 21f;
+        if (phoneMode) sp -= 9f; // phone: ayah fits without a huge box
         trackText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sp);
         StringBuilder sb = new StringBuilder();
         int hlStart = -1, hlEnd = -1;
@@ -3638,37 +3700,24 @@ public class MainActivity extends Activity {
     private View qrPanel(final String content, int sizeDp, final String fallbackText) {
         LinearLayout holder = Ui.column(this);
         holder.setGravity(Gravity.CENTER_HORIZONTAL);
-        final ImageView iv = new ImageView(this);
-        iv.setBackgroundColor(Color.WHITE);
-        iv.setScaleType(ImageView.ScaleType.FIT_XY);
-        iv.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
-        iv.setContentDescription(Lang.s("باركود"));
+        // v1.10.15 (Ali: barcode does not show — put a barcode
+        // generator): QrView draws the QR modules directly on
+        // canvas, no Bitmap/ImageView path that silently failed
+        // to appear on his receiver. Large, always visible; the
+        // written link/code stays BELOW it, never instead of it.
+        QrView qr = new QrView(this, content);
+        qr.setContentDescription(Lang.s("باركود"));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 Ui.dp(this, sizeDp), Ui.dp(this, sizeDp));
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         lp.setMargins(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
-        iv.setLayoutParams(lp);
-        holder.addView(iv);
-        Bitmap bmp = null;
-        Throwable failure = null;
-        int[] sizes = {Ui.dp(this, sizeDp), 512, 320, 192};
-        for (int sizePx : sizes) {
-            try { bmp = QrCodes.bitmap(content, sizePx); }
-            catch (Throwable t) { failure = t; bmp = null; }
-            if (bmp != null) break;
-        }
-        if (bmp != null) {
-            iv.setImageBitmap(bmp);
-        } else {
-            try {
-                CrashLog.record(this, "توليد الباركود", failure);
-            } catch (Throwable ignored) {}
-            iv.setVisibility(View.GONE);
+        qr.setLayoutParams(lp);
+        holder.addView(qr);
+        if (qr.failed()) {
             TextView err = body(Lang.s("تعذّر توليد الباركود؛ استخدم الرابط أو الرمز المكتوب بدلًا منه."));
             err.setGravity(Gravity.CENTER);
             holder.addView(err);
         }
-        // Written link/code always BELOW the barcode.
         TextView fallback = muted(fallbackText);
         fallback.setGravity(Gravity.CENTER);
         holder.addView(fallback);

@@ -74,17 +74,15 @@ public final class Ui {
         b.setAllCaps(false);
         // Phone: no per-button shadow (247 shadows = scroll jank).
         b.setElevation(phone ? 0 : dp(c, 2));
-        if (!phone) b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            @Override public void onFocusChange(View v, boolean focused) {
-                // v1.10.14: focus landing (e.g. on «الرئيسية» while
-                // a surah plays) must never be able to close the app.
-                try {
-                    float scale = focused ? 1.02f : 1.0f;
-                    v.animate().scaleX(scale).scaleY(scale).setDuration(120).start();
-                    v.setElevation(dp(v.getContext(), focused ? 8 : 2));
-                } catch (Throwable ignored) {}
-            }
-        });
+        // v1.10.15 (Ali: moving the cursor fast closes the app):
+        // every rapid focus change used to start a scale animator
+        // and toggle elevation/shadow on the button. At key-repeat
+        // rates that churned animators and shadow rendering on the
+        // main thread until the receiver killed the app. Focus is
+        // now purely static (gold fill + ornate frame drawn by
+        // OrnateButton), with no per-focus animator, elevation
+        // change or focus sound.
+        b.setSoundEffectsEnabled(false);
         return b;
     }
     /** Ali's xconn logo + نور القرآن lockup (logo_lockup.png). Width in dp. */

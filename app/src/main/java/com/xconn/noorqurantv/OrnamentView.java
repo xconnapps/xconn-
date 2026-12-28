@@ -43,9 +43,11 @@ public class OrnamentView extends View {
     // Phone only: lighter animation so scrolling stays smooth.
     private final boolean phone = DeviceMode.isPhone(getContext());
     private long scrollPauseUntilMs = 0;
-    /** Phone: freeze ornament redraws briefly while list scrolls. */
+    /** Freeze ornament redraws briefly while the list scrolls
+     *  (phone touch and, since v1.10.15, fast remote navigation
+     *  on TV too — full-screen redraws competing with rapid focus
+     *  changes saturated weak receivers). */
     public void pauseForScroll() {
-        if (!phone) return;
         scrollPauseUntilMs = System.currentTimeMillis() + 180;
     }
 
@@ -115,7 +117,7 @@ public class OrnamentView extends View {
         if (w == 0 || h == 0) return;
         float density = getResources().getDisplayMetrics().density;
         double t = running ? (System.currentTimeMillis() - startMs) / 1000.0 : 0;
-        if (phone && System.currentTimeMillis() < scrollPauseUntilMs)
+        if (System.currentTimeMillis() < scrollPauseUntilMs)
             t = (scrollPauseUntilMs - 180 - startMs) / 1000.0;
         float spacing = (phone ? 168f : 132f) * density;
         float driftX = (float) (Math.sin(t * 0.22) * 12f * density);

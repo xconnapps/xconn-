@@ -43,7 +43,12 @@ public class OrnateButton extends Button {
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             ticking = false;
-            try { if (shouldAnimateFrame()) { invalidate(); updateTicker(); } }
+            try {
+                if (shouldAnimateFrame()) {
+                    invalidate();
+                    if (!ticking) { ticking = true; postDelayed(ticker, slowMode ? 200 : 100); }
+                }
+            }
             catch (Throwable t) { ticking = false; }
         }
     };
@@ -58,7 +63,11 @@ public class OrnateButton extends Button {
     }
     private void updateTicker() {
         if (shouldAnimateFrame()) {
-            if (!ticking) { ticking = true; postDelayed(ticker, slowMode ? 150 : 50); }
+            // v1.10.15: start only after focus has settled 180ms, so
+            // buttons the cursor merely passes over during fast
+            // navigation never start an animation loop; tick at
+            // ~10fps instead of ~20.
+            if (!ticking) { ticking = true; postDelayed(ticker, 180); }
         } else if (ticking) { ticking = false; removeCallbacks(ticker); }
     }
     // v1.10.3 high-contrast focus: gold fill + near-black bold text.
