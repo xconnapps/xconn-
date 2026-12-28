@@ -151,13 +151,18 @@ public final class Updater {
         conn.setRequestProperty("User-Agent", "XconnNoorQuranTV-AndroidTV");
         conn.setRequestProperty("Accept", "application/json");
         conn.setRequestProperty("Cache-Control", "no-cache");
+        try {
         int code = conn.getResponseCode();
         if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
         StringBuilder sb = new StringBuilder();
         BufferedReader br = new BufferedReader(
                 new InputStreamReader(conn.getInputStream(), "UTF-8"));
-        String line;
-        while ((line = br.readLine()) != null) sb.append(line).append('\n');
+        char[] buf = new char[8192];
+        int n;
+        while ((n = br.read(buf)) > 0) {
+            sb.append(buf, 0, n);
+            if (sb.length() > 1048576) throw new Exception("update metadata too large");
+        }
         br.close();
         JSONObject o = new JSONObject(sb.toString());
         Info info = new Info();
@@ -176,6 +181,7 @@ public final class Updater {
         if (info.versionCode <= 0 || info.apkUrl.isEmpty())
             throw new Exception(Lang.s("بيانات تحديث غير مكتملة"));
         return info;
+        } finally { conn.disconnect(); }
     }
 
     // ---------- download ----------

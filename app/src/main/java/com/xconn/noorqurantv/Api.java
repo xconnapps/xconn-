@@ -83,16 +83,23 @@ public final class Api {
         conn.setReadTimeout(30000);
         conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android TV) XconnNoorQuranTV/1.4");
         conn.setRequestProperty("Accept", "application/json");
-        int code = conn.getResponseCode();
-        InputStream in = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
-        if (in == null) throw new Exception("HTTP " + code);
-        BufferedReader br = new BufferedReader(new InputStreamReader(in, "UTF-8"));
-        StringBuilder sb = new StringBuilder();
-        String line;
-        while ((line = br.readLine()) != null) sb.append(line);
-        br.close(); conn.disconnect();
-        if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
-        return sb.toString().replace("\uFEFF", "");
+        try {
+            int code = conn.getResponseCode();
+            InputStream in = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+            if (in == null) throw new Exception("HTTP " + code);
+            BufferedReader br = new BufferedReader(new InputStreamReader(in, "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            char[] buf = new char[8192];
+            int n;
+            while ((n = br.read(buf)) > 0) {
+                sb.append(buf, 0, n);
+                // v1.10.11: a runaway response must not OOM the box.
+                if (sb.length() > 8388608) throw new Exception("response too large");
+            }
+            br.close();
+            if (code < 200 || code >= 300) throw new Exception("HTTP " + code);
+            return sb.toString().replace("\uFEFF", "");
+        } finally { conn.disconnect(); }
     }
 
     /**
@@ -107,7 +114,7 @@ public final class Api {
             String hls = new org.json.JSONObject(body)
                     .getJSONObject("streams").optString("hls", "");
             return hls != null && hls.startsWith("https://") ? hls : "";
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return "";
         }
     }
@@ -584,9 +591,18 @@ public final class Api {
         File tmp = new File(dir, name + ".part");
         FileOutputStream fos = new FileOutputStream(tmp);
         byte[] buf = new byte[16384];
-        int n;
-        while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
-        fos.close(); in.close(); conn.disconnect();
+        int n; long total = 0;
+        try {
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > 33554432L) throw new Exception("audio too large");
+                fos.write(buf, 0, n);
+            }
+        } finally {
+            try { fos.close(); } catch (Exception ignored) {}
+            try { in.close(); } catch (Exception ignored) {}
+            conn.disconnect();
+        }
         if (tmp.length() <= 4096) { tmp.delete(); throw new Exception("audio too small"); }
         if (f.exists()) f.delete();
         if (!tmp.renameTo(f)) throw new Exception("cache rename failed");

@@ -12,6 +12,9 @@ import android.provider.Settings;
 
 public class ReminderReceiver extends BroadcastReceiver {
     @Override public void onReceive(final Context ctx, Intent intent) {
+        try { onReceiveInner(ctx, intent); } catch (Throwable ignored) {}
+    }
+    private void onReceiveInner(final Context ctx, Intent intent) {
         Lang.code(ctx);
         final String type = intent.getStringExtra("type");
         String title = intent.getStringExtra("title");
@@ -25,7 +28,7 @@ public class ReminderReceiver extends BroadcastReceiver {
         final String fTitle = title, fBody = body;
 
         // Reschedule future reminders first
-        try { Scheduler.scheduleAll(ctx); } catch (Exception ignored) {}
+        try { Scheduler.scheduleAll(ctx); } catch (Throwable ignored) {}
 
         // Hisn al-Muslim rotation: fetch the next item at fire time so each
         // appearance shows a different dua/dhikr. Snoozed popups carry
@@ -35,6 +38,7 @@ public class ReminderReceiver extends BroadcastReceiver {
             final PendingResult pendingResult = goAsync();
             new Thread(new Runnable() {
                 @Override public void run() {
+                  try {
                     String t = fTitle, b = fBody, a = "quranic";
                     String au = null, tt = fBody.split("\n")[0];
                     int item = 0;
@@ -56,8 +60,11 @@ public class ReminderReceiver extends BroadcastReceiver {
                     } catch (Exception ignored) {
                         // Offline / source unavailable: built-in dua fallback.
                     }
-                    try { show(ctx, type, t, b, a, item, au, tt); } catch (Exception ignored) {}
+                    try { show(ctx, type, t, b, a, item, au, tt); } catch (Throwable ignored) {}
+                    finally { if (pendingResult != null) pendingResult.finish(); }
+                  } catch (Throwable ignored) {
                     if (pendingResult != null) pendingResult.finish();
+                  }
                 }
             }).start();
             return;

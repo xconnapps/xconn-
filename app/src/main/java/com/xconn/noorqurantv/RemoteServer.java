@@ -62,6 +62,8 @@ public final class RemoteServer {
     private volatile long lastActivityMs = 0;
     private volatile String lastClientIp = "";
     private int pinFailures = 0;
+    private final java.util.concurrent.Semaphore clientSlots =
+            new java.util.concurrent.Semaphore(8);
     private long pinLockedUntilMs = 0;
 
     public RemoteServer(Listener listener) { this(listener, "", ""); }
@@ -176,11 +178,25 @@ public final class RemoteServer {
         while (running) {
             try {
                 final Socket client = socket.accept();
+                // v1.10.11: cap concurrent client threads — unbounded
+                // thread-per-connection could exhaust a low-RAM box.
+                if (!clientSlots.tryAcquire()) {
+                    try { client.close(); } catch (Throwable ignored) {}
+                    continue;
+                }
                 Thread t = new Thread(new Runnable() {
-                    @Override public void run() { handle(client); }
+                    @Override public void run() {
+                        try { handle(client); }
+                        catch (Throwable ignored) {}
+                        finally { clientSlots.release(); }
+                    }
                 }, "xconn-remote-client");
                 t.setDaemon(true);
-                t.start();
+                try { t.start(); }
+                catch (Throwable e) {
+                    clientSlots.release();
+                    try { client.close(); } catch (Throwable ignored) {}
+                }
             } catch (Throwable e) {
                 if (running) {
                     try { Thread.sleep(200); } catch (InterruptedException ignored) {}
@@ -195,14 +211,18 @@ public final class RemoteServer {
             BufferedReader in = new BufferedReader(
                     new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
             String requestLine = in.readLine();
-            if (requestLine == null) { client.close(); return; }
+            if (requestLine == null || requestLine.length() > 8192) { client.close(); return; }
             String[] parts = requestLine.split(" ");
             if (parts.length < 2) { client.close(); return; }
             String method = parts[0];
             String target = parts[1];
             int contentLength = 0;
             String line;
+            int headerLines = 0;
             while ((line = in.readLine()) != null && !line.isEmpty()) {
+                if (++headerLines > 64 || line.length() > 8192) {
+                    client.close(); return;
+                }
                 if (line.toLowerCase().startsWith("content-length:")) {
                     try { contentLength = Integer.parseInt(line.substring(15).trim()); }
                     catch (NumberFormatException ignored) {}

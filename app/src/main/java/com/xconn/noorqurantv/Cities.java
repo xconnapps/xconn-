@@ -40,11 +40,20 @@ public final class Cities {
     public static int count() { return offsets == null ? 0 : offsets.length; }
     public static int countryCount() { return countries == null ? 0 : countries.length; }
 
+    /** Free the ~21MB blob + offsets (v1.10.11 memory pressure). */
+    public static synchronized void release() {
+        loaded = false; blob = null; offsets = null;
+        countries = null; timezones = null; admins = null;
+        countryStart = null; countryEnd = null;
+    }
+
     public static synchronized boolean load(Context ctx) {
         if (loaded) return true;
         try {
             InputStream in = new GZIPInputStream(ctx.getAssets().open("cities.dat"));
-            ByteArrayOutputStream out = new ByteArrayOutputStream(1 << 24);
+            // Presize near the raw size (~21MB): growing by doubling
+            // held ~2x the blob at peak and could OOM a low-RAM box.
+            ByteArrayOutputStream out = new ByteArrayOutputStream(23 << 20);
             byte[] buf = new byte[65536];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
@@ -86,8 +95,10 @@ public final class Cities {
             }
             loaded = true;
             return true;
-        } catch (Exception e) {
-            blob = null; offsets = null;
+        } catch (Throwable e) {
+            // Includes OutOfMemoryError: a failed city database must
+            // never kill the app; curated cities still work.
+            release();
             return false;
         }
     }
@@ -180,6 +191,11 @@ public final class Cities {
      */
     public static List<Data.City> search(String query, int limit) {
         List<Data.City> result = new ArrayList<>();
+        try { return searchInner(query, limit, result); }
+        catch (Throwable t) { return result; }
+    }
+    private static List<Data.City> searchInner(String query, int limit,
+                                               List<Data.City> result) {
         if (!loaded) return result;
         String q = norm(query);
         if (q.isEmpty()) return result;
@@ -201,8 +217,12 @@ public final class Cities {
         if (hits.isEmpty()) {
             byte[] needle = tokens[0].getBytes(StandardCharsets.UTF_8);
             int from = offsets[0];
-            int lastRow = -1, processed = 0;
-            while (processed < 30000) {
+            int lastRow = -1, processed = 0, scanned = 0;
+            // Bound total scan work too: a very common token hits
+            // outside the key field endlessly and would pin a CPU
+            // core scanning the whole 21MB blob on a weak receiver.
+            while (processed < 30000 && scanned < 80000) {
+                scanned++;
                 int at = indexOf(blob, needle, from);
                 if (at < 0) break;
                 from = at + 1;

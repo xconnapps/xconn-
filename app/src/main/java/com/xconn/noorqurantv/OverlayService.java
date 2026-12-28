@@ -16,11 +16,15 @@ import android.widget.FrameLayout;
 public class OverlayService extends Service {
     private WindowManager wm;
     private View root;
-    private final Handler handler = new Handler();
+    private final Handler handler = new Handler(android.os.Looper.getMainLooper());
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        try { return onStartCommandInner(intent, flags, startId); }
+        catch (Throwable t) { try { stopSelf(); } catch (Throwable ignored) {} return START_NOT_STICKY; }
+    }
+    private int onStartCommandInner(Intent intent, int flags, int startId) {
         Lang.code(this);
         String title = intent != null ? intent.getStringExtra("title") : null;
         final String body = intent != null ? intent.getStringExtra("body") : null;
@@ -80,17 +84,17 @@ public class OverlayService extends Service {
             handler.postDelayed(new Runnable() {
                 @Override public void run() { stopSelf(); }
             }, Prefs.popupDurationSec(this) * 1000L);
-        } catch (Exception e) {
+        } catch (Throwable e) {
             stopSelf();
         }
         return START_NOT_STICKY;
     }
 
     private void remove() {
-        PopupAudio.stop();
-        handler.removeCallbacksAndMessages(null);
+        try { PopupAudio.stop(); } catch (Throwable ignored) {}
+        try { handler.removeCallbacksAndMessages(null); } catch (Throwable ignored) {}
         if (wm != null && root != null) {
-            try { wm.removeView(root); } catch (Exception ignored) {}
+            try { wm.removeView(root); } catch (Throwable ignored) {}
         }
         root = null;
     }

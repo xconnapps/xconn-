@@ -31,13 +31,16 @@ public class OrnateButton extends Button {
     private final Paint frame = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path borderPath = new Path();
     private final Path segmentPath = new Path();
+    private final Path scratchPath = new Path();
+    private final RectF scratchRect = new RectF();
     private PathMeasure borderMeasure;
     private int borderKey = -1;
     private boolean ticking = false;
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             ticking = false;
-            if (shouldAnimateFrame()) { invalidate(); updateTicker(); }
+            try { if (shouldAnimateFrame()) { invalidate(); updateTicker(); } }
+            catch (Throwable t) { ticking = false; }
         }
     };
     private boolean animationEnabled() {
@@ -73,7 +76,8 @@ public class OrnateButton extends Button {
     private LinearGradient cachedGrad; private int cachedGradKey = -1;
     private boolean lastHot = false;
     private LinearGradient grad(int top, int bottom, float h) {
-        if (!phone) return new LinearGradient(0, 0, 0, h, top, bottom, Shader.TileMode.CLAMP);
+        // v1.10.11: cache on TV too — a new gradient per draw per
+        // button at animation frame rates churned the heap.
         int key = top ^ bottom ^ (int) h;
         if (cachedGrad == null || cachedGradKey != key) {
             cachedGrad = new LinearGradient(0, 0, 0, h, top, bottom, Shader.TileMode.CLAMP);
@@ -139,7 +143,7 @@ public class OrnateButton extends Button {
     }
 
     private void diamond(Canvas canvas, float cx, float cy, float r, Paint p) {
-        Path d = new Path();
+        Path d = scratchPath; d.reset();
         d.moveTo(cx, cy - r); d.lineTo(cx + r, cy); d.lineTo(cx, cy + r); d.lineTo(cx - r, cy);
         d.close();
         canvas.drawPath(d, p);
@@ -156,7 +160,8 @@ public class OrnateButton extends Button {
             borderKey = key;
             if (rounded) {
                 borderPath.reset();
-                borderPath.addRoundRect(new RectF(inset, inset, w - inset, h - inset),
+                scratchRect.set(inset, inset, w - inset, h - inset);
+                borderPath.addRoundRect(scratchRect,
                         dp(10), dp(10), Path.Direction.CW);
             } else {
                 plaquePathInto(borderPath, inset, inset, w - 2 * inset, h - 2 * inset);
@@ -175,9 +180,10 @@ public class OrnateButton extends Button {
         frame.setColor(Color.parseColor("#FFF3C4"));
         frame.setAlpha(130);
         if (rounded) {
-            canvas.drawRoundRect(new RectF(im, im, w - im, h - im), dp(7), dp(7), frame);
+            scratchRect.set(im, im, w - im, h - im);
+            canvas.drawRoundRect(scratchRect, dp(7), dp(7), frame);
         } else {
-            Path innerPath = new Path();
+            Path innerPath = scratchPath;
             plaquePathInto(innerPath, im, im, w - 2 * im, h - 2 * im);
             canvas.drawPath(innerPath, frame);
         }
@@ -234,7 +240,7 @@ public class OrnateButton extends Button {
 
     private void star(Canvas canvas, float cx, float cy, float r, Paint p) {
         for (int sq = 0; sq < 2; sq++) {
-            Path s = new Path();
+            Path s = scratchPath; s.reset();
             float base = sq * 45f;
             for (int i = 0; i < 4; i++) {
                 double a = Math.toRadians(base + i * 90f);
@@ -312,13 +318,16 @@ public class OrnateButton extends Button {
         boolean hot = isFocused() || isPressed();
         float m = dp(1.5f);
         float r = dp(10);
-        android.graphics.RectF box = new android.graphics.RectF(m, m, w - m, h - m);
+        scratchRect.set(m, m, w - m, h - m);
+        android.graphics.RectF box = scratchRect;
         if (hot) {
             stroke.setStyle(Paint.Style.STROKE);
             stroke.setStrokeWidth(dp(5f));
             stroke.setColor(Color.parseColor("#FFC400"));
             stroke.setAlpha(130);
-            canvas.drawRoundRect(new android.graphics.RectF(dp(0.5f), dp(0.5f), w - dp(0.5f), h - dp(0.5f)), r, r, stroke);
+            scratchRect.set(dp(0.5f), dp(0.5f), w - dp(0.5f), h - dp(0.5f));
+            canvas.drawRoundRect(scratchRect, r, r, stroke);
+            scratchRect.set(m, m, w - m, h - m);
             stroke.setAlpha(255);
             fill.setShader(grad(Color.parseColor("#D9A41C"), Color.parseColor("#8A5A00"), h));
         } else {
@@ -335,8 +344,9 @@ public class OrnateButton extends Button {
             inner.setStrokeWidth(Math.max(1f, dp(0.8f)));
             inner.setColor(Color.parseColor(hot ? "#FFE9A8" : "#7A5F24"));
             inner.setAlpha(hot ? 210 : 230);
-            canvas.drawRoundRect(new android.graphics.RectF(im, im, w - im, h - im),
-                    dp(7), dp(7), inner);
+            scratchRect.set(im, im, w - im, h - im);
+            canvas.drawRoundRect(scratchRect, dp(7), dp(7), inner);
+            scratchRect.set(m, m, w - m, h - m);
         }
         if (w > dp(130)) {
             inner.setColor(Color.parseColor(hot ? "#FFF3C4" : "#D9B45B"));
@@ -355,14 +365,17 @@ public class OrnateButton extends Button {
         boolean hot = isFocused() || isPressed() || isSelected();
         float m = dp(1.5f);
         float r = dp(10);
-        android.graphics.RectF box = new android.graphics.RectF(m, m, w - m, h - m);
+        scratchRect.set(m, m, w - m, h - m);
+        android.graphics.RectF box = scratchRect;
         if (hot) {
             // soft outer glow
             stroke.setStyle(Paint.Style.STROKE);
             stroke.setStrokeWidth(dp(4f));
             stroke.setColor(Color.parseColor("#FFC400"));
             stroke.setAlpha(110);
-            canvas.drawRoundRect(new android.graphics.RectF(dp(0.5f), dp(0.5f), w - dp(0.5f), h - dp(0.5f)), r, r, stroke);
+            scratchRect.set(dp(0.5f), dp(0.5f), w - dp(0.5f), h - dp(0.5f));
+            canvas.drawRoundRect(scratchRect, r, r, stroke);
+            scratchRect.set(m, m, w - m, h - m);
             stroke.setAlpha(255);
             fill.setShader(grad(Color.parseColor("#C98F12"), Color.parseColor("#7A4D00"), h));
         } else {
@@ -380,8 +393,9 @@ public class OrnateButton extends Button {
             inner.setStrokeWidth(Math.max(1f, dp(0.8f)));
             inner.setColor(Color.parseColor(hot ? "#FFE9A8" : "#6B551F"));
             inner.setAlpha(hot ? 200 : 220);
-            canvas.drawRoundRect(new android.graphics.RectF(im, im, w - im, h - im),
-                    dp(7), dp(7), inner);
+            scratchRect.set(im, im, w - im, h - im);
+            canvas.drawRoundRect(scratchRect, dp(7), dp(7), inner);
+            scratchRect.set(m, m, w - m, h - m);
         }
         // small eight-point stars near the ends, as on the receiver
         if (w > dp(150)) {

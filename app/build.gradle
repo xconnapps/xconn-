@@ -6,8 +6,8 @@ android {
         applicationId 'com.xconn.noorqurantv'
         minSdk 21
         targetSdk 34
-        versionCode 24
-        versionName '1.10.10'
+        versionCode 25
+        versionName '1.10.11'
     }
     buildTypes { debug { minifyEnabled false } release { minifyEnabled true; shrinkResources false; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro' } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_1_8; targetCompatibility JavaVersion.VERSION_1_8 }

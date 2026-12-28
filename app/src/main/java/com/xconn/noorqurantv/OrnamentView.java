@@ -19,6 +19,9 @@ public class OrnamentView extends View {
     private final Paint dot = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path star = new Path();
     private boolean running = false;
+    private boolean lifecyclePaused = false;
+    private final Path diaPath = new Path();
+    private final android.graphics.RectF arcRect = new android.graphics.RectF();
     private long startMs = System.currentTimeMillis();
     // Phone only: lighter animation so scrolling stays smooth.
     private final boolean phone = DeviceMode.isPhone(getContext());
@@ -44,19 +47,27 @@ public class OrnamentView extends View {
         try { return Prefs.animationOn(getContext()); } catch (Exception e) { return true; }
     }
     public void refreshAnimation() {
-        running = animationEnabled() && isAttachedToWindow() && getVisibility() == VISIBLE;
+        running = !lifecyclePaused && animationEnabled() && isAttachedToWindow() && getVisibility() == VISIBLE;
         invalidate();
+    }
+    /** v1.10.11: MainActivity pauses the full-screen ornament in
+     *  onPause so it never redraws (30fps, full screen) while the
+     *  app is hidden — a steady CPU/memory drain on old TV boxes
+     *  that can end with the system killing the app after a while. */
+    public void setLifecyclePaused(boolean paused) {
+        lifecyclePaused = paused;
+        refreshAnimation();
     }
     @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); refreshAnimation(); }
     @Override protected void onDetachedFromWindow() { running = false; super.onDetachedFromWindow(); }
     @Override protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        running = animationEnabled() && visibility == VISIBLE && isAttachedToWindow();
+        running = !lifecyclePaused && animationEnabled() && visibility == VISIBLE && isAttachedToWindow();
         if (running) invalidate();
     }
     @Override public void setVisibility(int visibility) {
         super.setVisibility(visibility);
-        running = animationEnabled() && visibility == VISIBLE && isAttachedToWindow();
+        running = !lifecyclePaused && animationEnabled() && visibility == VISIBLE && isAttachedToWindow();
         if (running) invalidate();
     }
 
@@ -77,6 +88,11 @@ public class OrnamentView extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
+        // A drawing failure must stop the loop, never kill the app.
+        try { drawOrnament(canvas); }
+        catch (Throwable t) { running = false; }
+    }
+    private void drawOrnament(Canvas canvas) {
         super.onDraw(canvas);
         int w = getWidth(), h = getHeight();
         if (w == 0 || h == 0) return;
@@ -122,14 +138,16 @@ public class OrnamentView extends View {
                 // diamond + arabesque arc at lattice midpoint (alternating)
                 float mx = cx + spacing / 2f, my = cy + spacing / 2f;
                 stroke.setAlpha(26);
-                Path dia = new Path();
                 float dr = 9f * density;
-                dia.moveTo(mx, my - dr); dia.lineTo(mx + dr, my); dia.lineTo(mx, my + dr); dia.lineTo(mx - dr, my); dia.close();
-                canvas.drawPath(dia, stroke);
+                diaPath.reset();
+                diaPath.moveTo(mx, my - dr); diaPath.lineTo(mx + dr, my);
+                diaPath.lineTo(mx, my + dr); diaPath.lineTo(mx - dr, my); diaPath.close();
+                canvas.drawPath(diaPath, stroke);
                 if ((col + row) % 2 == 0) {
                     stroke.setAlpha(22);
-                    android.graphics.RectF arc = new android.graphics.RectF(
-                            mx - spacing * 0.30f, my - spacing * 0.30f, mx + spacing * 0.30f, my + spacing * 0.30f);
+                    arcRect.set(mx - spacing * 0.30f, my - spacing * 0.30f,
+                            mx + spacing * 0.30f, my + spacing * 0.30f);
+                    android.graphics.RectF arc = arcRect;
                     float start = (float) ((t * 14 + phase * 30) % 360);
                     canvas.drawArc(arc, start, 110, false, stroke);
                     canvas.drawArc(arc, start + 180, 110, false, stroke);
@@ -147,26 +165,27 @@ public class OrnamentView extends View {
         // Larger slowly rotating corner medallions
         stroke.setStrokeWidth(Math.max(1f, 1.4f * density));
         float mr = (phone ? 64f : 92f) * density;
-        float[][] corners = {{0, 0}, {w, 0}, {0, h}, {w, h}};
-        for (int i = 0; i < corners.length; i++) {
+        for (int i = 0; i < 4; i++) {
+            float cornerX = (i == 1 || i == 3) ? w : 0;
+            float cornerY = i >= 2 ? h : 0;
             stroke.setAlpha(52);
             for (int k = 0; k < 12; k++) {
                 double a = Math.toRadians(t * 4.5 + i * 22 + k * 30);
-                float tx = corners[i][0] + (float) Math.cos(a) * mr * 1.45f;
-                float ty = corners[i][1] + (float) Math.sin(a) * mr * 1.45f;
-                canvas.drawLine(corners[i][0], corners[i][1], tx, ty, stroke);
+                float tx = cornerX + (float) Math.cos(a) * mr * 1.45f;
+                float ty = cornerY + (float) Math.sin(a) * mr * 1.45f;
+                canvas.drawLine(cornerX, cornerY, tx, ty, stroke);
             }
             stroke.setAlpha(64);
-            eightPointStar(canvas, corners[i][0], corners[i][1], mr, (float) (t * 4.5 + i * 22));
+            eightPointStar(canvas, cornerX, cornerY, mr, (float) (t * 4.5 + i * 22));
             stroke.setAlpha(40);
-            canvas.drawCircle(corners[i][0], corners[i][1], mr * 1.28f, stroke);
-            canvas.drawCircle(corners[i][0], corners[i][1], mr * 0.62f, stroke);
+            canvas.drawCircle(cornerX, cornerY, mr * 1.28f, stroke);
+            canvas.drawCircle(cornerX, cornerY, mr * 0.62f, stroke);
         }
         if (running) {
             if (phone) {
                 long wait = Math.max(100, scrollPauseUntilMs - System.currentTimeMillis());
                 postInvalidateDelayed(wait); // phone ~10fps, paused in scroll
-            } else postInvalidateDelayed(33); // ~30fps cap for old TV boxes
+            } else postInvalidateDelayed(50); // v1.10.11: ~20fps on TV (was 30) — full-screen redraw heat/memory on old boxes
         }
     }
 }

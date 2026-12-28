@@ -28,6 +28,7 @@ import android.text.SpannableStringBuilder;
 import android.text.style.BackgroundColorSpan;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
+import android.text.style.RelativeSizeSpan;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -165,6 +166,9 @@ public class MainActivity extends Activity {
     private int liveVideoW = 0, liveVideoH = 0;
     private int liveStageIndex = -1;
     private int resumeSaveTick = 0;
+    private boolean clockTicking = false;
+    private long lastHeaderMinute = -1;
+    private long lastRamadanMinute = -1;
     // phone download QR + remote control (v1.10.4)
     private RemoteServer remoteServer;
     private TextView remoteStatusView;
@@ -212,8 +216,13 @@ public class MainActivity extends Activity {
         });
         buildShell();
         Player.setListener(new Player.Listener() {
-            @Override public void onStateChanged() { ui.post(new Runnable() { @Override public void run() { refreshPlayerBar(); refreshPlayerScreen(); } }); }
-            @Override public void onError(final String m) { ui.post(new Runnable() { @Override public void run() { toast(m); refreshPlayerBar(); } }); }
+            @Override public void onStateChanged() { ui.post(new Runnable() { @Override public void run() {
+                try { refreshPlayerBar(); } catch (Throwable ignored) {}
+                try { refreshPlayerScreen(); } catch (Throwable ignored) {}
+            } }); }
+            @Override public void onError(final String m) { ui.post(new Runnable() { @Override public void run() {
+                try { toast(m); refreshPlayerBar(); } catch (Throwable ignored) {}
+            } }); }
         });
         try { Scheduler.scheduleAll(this); } catch (Exception ignored) {}
         if (Prefs.hisnPopupOn(this)) io.execute(new Runnable() {
@@ -268,6 +277,11 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         activityResumed = true;
+        try { if (ornamentView != null) ornamentView.setLifecyclePaused(false); }
+        catch (Throwable ignored) {}
+        try { if (liveWeb != null) liveWeb.onResume(); } catch (Throwable ignored) {}
+        startClockTicker();
+        if ("player".equals(currentScreen)) startTrackPolling();
         if (!firstResumeDone) { firstResumeDone = true; return; }
         // Returning to the app: re-check (1-minute gap) and surface a
         // pending update on the home screen without Settings.
@@ -281,13 +295,39 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         activityResumed = false;
+        // v1.10.11: hidden app must not keep animating/redrawing or
+        // ticking every second — that steady drain on a low-RAM
+        // receiver ends with the system killing the app after a
+        // while (Ali: "closes by itself after some time").
+        try { Player.savePosition(this); } catch (Throwable ignored) {}
+        try { if (ornamentView != null) ornamentView.setLifecyclePaused(true); }
+        catch (Throwable ignored) {}
+        try { if (liveWeb != null) liveWeb.onPause(); } catch (Throwable ignored) {}
         super.onPause();
     }
 
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // Shed the ~21MB city blob under memory pressure; it reloads
+        // on demand in the city screen.
+        try {
+            if (level >= TRIM_MEMORY_RUNNING_LOW) Cities.release();
+        } catch (Throwable ignored) {}
+    }
+
     @Override protected void onDestroy() {
-        if (speechRecognizer != null) { try { speechRecognizer.destroy(); } catch (Exception ignored) {} speechRecognizer = null; }
-        if (remoteServer != null) remoteServer.stop();
-        ui.removeCallbacksAndMessages(null); Player.setListener(null); io.shutdownNow(); super.onDestroy();
+        clockTicking = false;
+        trackPolling = false;
+        linkPolling = false;
+        if (speechRecognizer != null) { try { speechRecognizer.destroy(); } catch (Throwable ignored) {} speechRecognizer = null; }
+        try { if (remoteServer != null) remoteServer.stop(); } catch (Throwable ignored) {}
+        try { stopLive(); } catch (Throwable ignored) {}
+        try { if (updateDialog != null) updateDialog.dismiss(); } catch (Throwable ignored) {}
+        try { if (exitDialog != null) exitDialog.dismiss(); } catch (Throwable ignored) {}
+        try { ui.removeCallbacksAndMessages(null); } catch (Throwable ignored) {}
+        try { Player.setListener(null); } catch (Throwable ignored) {}
+        try { io.shutdownNow(); } catch (Throwable ignored) {}
+        super.onDestroy();
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
@@ -565,29 +605,66 @@ public class MainActivity extends Activity {
         return m + Lang.s(" دقيقة");
     }
     private void startClockTicker() {
+        if (clockTicking) return;
+        clockTicking = true;
         ui.postDelayed(new Runnable() {
             @Override public void run() {
-                updateHeader();
-                if (++resumeSaveTick % 5 == 0) Player.savePosition(MainActivity.this);
-                if (remoteServer != null && remoteServer.idleExpired()) {
-                    remoteServer.stop();
-                    toast(Lang.s("أُوقف الربط بالهاتف بعد ساعتين دون استخدام"));
-                    if ("phone".equals(currentScreen)) show("phone", false);
+                // v1.10.11: every sub-task is isolated — one failure
+                // (prayer calc, player, remote idle, update check)
+                // must never kill the loop or the app, and the loop
+                // always reschedules while the activity lives.
+                try {
+                    long minute = System.currentTimeMillis() / 60000L;
+                    if (activityResumed && minute != lastHeaderMinute) {
+                        lastHeaderMinute = minute;
+                        try { updateHeader(); } catch (Throwable ignored) {}
+                    }
+                    if (activityResumed && ++resumeSaveTick % 15 == 0
+                            && Player.isPlaying()) {
+                        try { Player.savePosition(MainActivity.this); }
+                        catch (Throwable ignored) {}
+                    }
+                    try {
+                        if (remoteServer != null && remoteServer.idleExpired()) {
+                            remoteServer.stop();
+                            toast(Lang.s("أُوقف الربط بالهاتف بعد ساعتين دون استخدام"));
+                            if ("phone".equals(currentScreen)) show("phone", false);
+                        }
+                    } catch (Throwable ignored) {}
+                    if (activityResumed) {
+                        try {
+                            if ("player".equals(currentScreen)) refreshPlayerScreen();
+                            else if (playerBar != null
+                                    && playerBar.getVisibility() == View.VISIBLE
+                                    && miniAyahText != null && Player.isPlaying())
+                                miniAyahText.setTickerText(currentAyahPlainText());
+                        } catch (Throwable ignored) {}
+                        try {
+                            if ("ramadan".equals(currentScreen)
+                                    && ramadanCountText != null
+                                    && minute != lastRamadanMinute) {
+                                lastRamadanMinute = minute;
+                                ramadanCountText.setText(Ramadan.countdownText(
+                                        Ramadan.info(MainActivity.this)));
+                            }
+                        } catch (Throwable ignored) {}
+                        // v1.10.8: surface a deferred update once the
+                        // home screen is free, re-check every 15 min.
+                        try { maybeShowPendingUpdate(); } catch (Throwable ignored) {}
+                        try {
+                            if (Updater.autoOn(MainActivity.this)
+                                    && System.currentTimeMillis()
+                                            - lastAutoUpdateAttemptMs
+                                            >= Updater.AUTO_CHECK_PERIODIC_MS)
+                                maybeAutoCheckUpdates(false);
+                        } catch (Throwable ignored) {}
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (clockTicking && !exiting && !isFinishing())
+                        ui.postDelayed(this, 1000);
+                    else clockTicking = false;
                 }
-                if ("player".equals(currentScreen)) refreshPlayerScreen();
-                else if (playerBar != null && playerBar.getVisibility() == View.VISIBLE
-                        && miniAyahText != null) miniAyahText.setTickerText(currentAyahPlainText());
-                if ("ramadan".equals(currentScreen) && ramadanCountText != null)
-                    ramadanCountText.setText(Ramadan.countdownText(Ramadan.info(MainActivity.this)));
-                // v1.10.8: surface a deferred update once the home
-                // screen is free (fullscreen exited / playback stopped),
-                // and re-check every 15 minutes while open/foreground.
-                maybeShowPendingUpdate();
-                if (activityResumed && Updater.autoOn(MainActivity.this)
-                        && System.currentTimeMillis() - lastAutoUpdateAttemptMs
-                                >= Updater.AUTO_CHECK_PERIODIC_MS)
-                    maybeAutoCheckUpdates(false);
-                ui.postDelayed(this, 1000);
             }
         }, 1000);
     }
@@ -601,7 +678,7 @@ public class MainActivity extends Activity {
                 && remoteServer != null && remoteServer.isRunning()
                 && remoteServer.lastClientIp().isEmpty()
                 && !Prefs.linkServerEnabled(this)) remoteServer.stop();
-        if (phoneMode) gridGen++;
+        gridGen++; // cancels pending list batches (TV + phone)
         if (push && !screen.equals(currentScreen)) history.add(currentScreen);
         currentScreen = screen;
         if (liveFullscreen) exitLiveFullscreen();
@@ -965,10 +1042,35 @@ public class MainActivity extends Activity {
         return p;
     }
     private Button cardButton(String title, String sub, View.OnClickListener click) {
-        Button b = Ui.button(this, sub == null || sub.isEmpty() ? title : title + "\n" + sub, phoneMode ? 13 : 12.5f);
+        // v1.10.11 (Ali's receiver photo): the lower line ran over the
+        // pointed plaque ends and side rosettes. Sub-line is now ~26%
+        // smaller and the text area is inset past the points/rosettes
+        // (plaque point is up to 20dp) so all writing stays inside the
+        // shape, title size unchanged, nothing clipped.
+        Button b;
+        if (sub == null || sub.isEmpty()) {
+            b = Ui.button(this, title, phoneMode ? 13 : 12.5f);
+        } else {
+            SpannableStringBuilder sb = new SpannableStringBuilder(title + "\n" + sub);
+            sb.setSpan(new RelativeSizeSpan(0.74f), title.length() + 1, sb.length(),
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            b = Ui.button(this, "", phoneMode ? 13 : 12.5f);
+            b.setText(sb);
+        }
+        int side = Ui.dp(this, phoneMode ? 27 : 31);
+        b.setPadding(side, b.getPaddingTop(), side, b.getPaddingBottom());
         b.setGravity(Gravity.CENTER);
         b.setOnClickListener(click);
         return b;
+    }
+    /** Alphabetical sort key in the UI language: ignores tashkeel,
+     *  hamza forms and a leading «ال», folds Latin accents/case. */
+    private static String alphaKey(String name) {
+        String k = Api.normalize(name == null ? "" : name);
+        k = java.text.Normalizer.normalize(k, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "");
+        if (k.startsWith("\u0627\u0644") && k.length() > 4) k = k.substring(2);
+        return k.trim();
     }
     private GridLayout grid(int cols) {
         GridLayout g = new GridLayout(this);
@@ -990,7 +1092,7 @@ public class MainActivity extends Activity {
      *  leaving the screen cancels pending batches. */
     private void addGridItems(final GridLayout g, final java.util.List<View> items,
                               final int heightDp) {
-        if (!phoneMode || items.size() <= 36) {
+        if (items.size() <= 36) {
             for (View v : items) addToGrid(g, v, heightDp);
             return;
         }
@@ -999,10 +1101,10 @@ public class MainActivity extends Activity {
         final Runnable batch = new Runnable() {
             @Override public void run() {
                 if (gen != gridGen) return;
-                int end = Math.min(items.size(), next[0] + 36);
+                int end = Math.min(items.size(), next[0] + 40);
                 for (int i = next[0]; i < end; i++) addToGrid(g, items.get(i), heightDp);
                 next[0] = end;
-                if (end < items.size()) g.postDelayed(this, 24);
+                if (end < items.size()) g.postDelayed(this, 30);
             }
         };
         batch.run();
@@ -1016,10 +1118,17 @@ public class MainActivity extends Activity {
             @Override public void run() {
                 try {
                     final List<Api.Recitation> list = Api.recitations(MainActivity.this);
+                    // v1.10.11: reciters alphabetical by name in the UI
+                    // language (hamza/tashkeel/«ال» ignored); same name
+                    // grouped, then riwayah, complete mushaf first.
                     Collections.sort(list, new Comparator<Api.Recitation>() {
                         @Override public int compare(Api.Recitation a, Api.Recitation b) {
+                            int c = alphaKey(a.reciterName).compareTo(alphaKey(b.reciterName));
+                            if (c != 0) return c;
+                            c = alphaKey(a.riwayah).compareTo(alphaKey(b.riwayah));
+                            if (c != 0) return c;
                             if (a.complete != b.complete) return a.complete ? -1 : 1;
-                            return a.reciterName.compareTo(b.reciterName);
+                            return a.code.compareTo(b.code);
                         }
                     });
                     ui.post(new Runnable() {
@@ -1355,6 +1464,7 @@ public class MainActivity extends Activity {
         screenReciters(filter);
     }
     private void fillReciters(final LinearLayout holder, final String filter) {
+        gridGen++;
         holder.removeAllViews();
         if (recitations == null) {
             holder.addView(body(recitationsError != null ? recitationsError : Lang.s("جارٍ تحميل قائمة القرّاء...")));
@@ -1567,9 +1677,13 @@ public class MainActivity extends Activity {
         ui.postDelayed(new Runnable() {
             @Override public void run() {
                 if (!"player".equals(currentScreen)) { trackPolling = false; return; }
-                refreshPlayerScreen();
-                updateHighlight();
-                ui.postDelayed(this, 150);
+                try {
+                    if (activityResumed) {
+                        refreshPlayerScreen();
+                        updateHighlight();
+                    }
+                } catch (Throwable ignored) {}
+                ui.postDelayed(this, activityResumed ? 150 : 1000);
             }
         }, 150);
     }
@@ -2044,7 +2158,9 @@ public class MainActivity extends Activity {
             final String channelAtStart = liveChannel;
             new Thread(new Runnable() {
                 @Override public void run() {
-                    String hls = Api.liveStreamUrl(makkah);
+                    String hls = "";
+                    try { hls = Api.liveStreamUrl(makkah); }
+                    catch (Throwable ignored) { hls = ""; }
                     if (hls == null || hls.isEmpty())
                         hls = makkah ? Guard.liveMakkah() : Guard.liveMadinah();
                     final String url = hls;
@@ -2061,6 +2177,7 @@ public class MainActivity extends Activity {
             }).start();
             liveVideo.setOnPreparedListener(new android.media.MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(android.media.MediaPlayer mp) {
+                  try {
                     status.setText(Lang.s("البث المباشر يعمل الآن - زر الرجوع للخروج"));
                     liveVideoW = mp.getVideoWidth(); liveVideoH = mp.getVideoHeight();
                     mp.setOnVideoSizeChangedListener(new android.media.MediaPlayer.OnVideoSizeChangedListener() {
@@ -2070,11 +2187,13 @@ public class MainActivity extends Activity {
                     });
                     applyLiveScale();
                     liveVideo.start();
+                  } catch (Throwable ignored) {}
                 }
             });
             liveVideo.setOnErrorListener(new android.media.MediaPlayer.OnErrorListener() {
                 @Override public boolean onError(android.media.MediaPlayer mp, int what, int extra) {
-                    status.setText(Lang.s("تعذّر تشغيل البث المباشر HLS؛ جرّب زر يوتيوب البديل أسفل الشاشة."));
+                    try { status.setText(Lang.s("تعذّر تشغيل البث المباشر HLS؛ جرّب زر يوتيوب البديل أسفل الشاشة.")); }
+                    catch (Throwable ignored) {}
                     return true;
                 }
             });
@@ -2136,6 +2255,22 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored) {}
                 liveWeb.setWebChromeClient(new WebChromeClient());
                 liveWeb.setWebViewClient(new android.webkit.WebViewClient() {
+                    // v1.10.11: a dead WebView renderer (common after
+                    // a while on old boxes) otherwise kills the whole
+                    // app; tear the WebView down and stay alive.
+                    @Override public boolean onRenderProcessGone(
+                            WebView view,
+                            android.webkit.RenderProcessGoneDetail detail) {
+                        try {
+                            if (liveWeb == view) liveWeb = null;
+                            view.destroy();
+                        } catch (Throwable ignored) {}
+                        try { status.setText(Lang.s("تعذّر تحميل مشغّل يوتيوب داخل التطبيق؛ ")
+                                + Lang.s("جرّب زر «فتح في تطبيق يوتيوب» أسفل الشاشة، ")
+                                + Lang.s("أو ارجع للبث المباشر الأساسي.")); }
+                        catch (Throwable ignored) {}
+                        return true;
+                    }
                     @Override public void onReceivedError(WebView view,
                             android.webkit.WebResourceRequest request,
                             android.webkit.WebResourceError error) {
@@ -2760,6 +2895,7 @@ public class MainActivity extends Activity {
 
     // ---------- city / settings ----------
     private void screenCity(String filter) {
+        gridGen++; // cancel stale city search/batches from prior query
         content.addView(heading(Lang.s("اختيار مدينة مواقيت الصلاة")));
         content.addView(muted(Lang.s("المدينة الحالية: ") + Prefs.city(this).label() + Lang.s(" - اختيارك اليدوي يبقى محفوظًا ويتقدّم على الاقتراح التلقائي.")));
         final EditText box = searchBox(Lang.s("ابحث عن مدينة أو دولة..."));
@@ -2797,8 +2933,11 @@ public class MainActivity extends Activity {
         }
         final TextView loading = muted(Lang.s("جارٍ البحث في قاعدة المدن..."));
         content.addView(loading);
+        final int gen = gridGen;
         io.execute(new Runnable() {
             @Override public void run() {
+              try {
+                if (gen != gridGen) return; // superseded search: skip work
                 Cities.load(MainActivity.this);
                 final java.util.List<Data.City> found = new ArrayList<>();
                 // Curated cities first (exact known names), then database.
@@ -2806,28 +2945,45 @@ public class MainActivity extends Activity {
                     if (Cities.norm(c.name + " " + c.country).contains(q)
                             || Cities.norm(Lang.s(c.name)).contains(q)) found.add(c);
                 }
-                for (Data.City c : Cities.search(filter, 300)) {
+                for (Data.City c : Cities.search(filter, 120)) {
                     boolean dup = false;
                     for (Data.City e : found) {
                         if (Math.abs(e.lat - c.lat) < 0.05
                                 && Math.abs(e.lon - c.lon) < 0.05) { dup = true; break; }
                     }
                     if (!dup) found.add(c);
-                    if (found.size() >= 300) break;
+                    if (found.size() >= 120) break;
                 }
                 ui.post(new Runnable() {
                     @Override public void run() {
-                        if (!"city".equals(currentScreen)) return;
+                      try {
+                        if (!"city".equals(currentScreen) || gen != gridGen) return;
                         loading.setText(found.isEmpty()
                                 ? Lang.s("لا نتائج. جرّب اسمًا آخر أو اسم الدولة.")
                                 : Lang.s("النتائج: ") + found.size()
-                                  + (found.size() >= 300
+                                  + (found.size() >= 120
                                      ? Lang.s(" (الأقرب والأكبر أولًا، دقّق البحث لنتائج أدق)") : ""));
-                        java.util.List<View> items = new ArrayList<>();
-                        for (final Data.City c : found) items.add(cityCard(c));
-                        addGridItems(g, items, 52);
+                        // Create + add cards in small batches so the
+                        // UI thread never builds 100+ ornate cards in
+                        // one frame (ANR / memory spike on receivers).
+                        final int[] next = {0};
+                        final Runnable batch = new Runnable() {
+                            @Override public void run() {
+                                if (gen != gridGen || !"city".equals(currentScreen)) return;
+                                int end = Math.min(found.size(), next[0] + 40);
+                                for (int i = next[0]; i < end; i++)
+                                    addToGrid(g, cityCard(found.get(i)), 52);
+                                next[0] = end;
+                                if (end < found.size()) g.postDelayed(this, 30);
+                            }
+                        };
+                        batch.run();
+                      } catch (Throwable ignored) {}
                     }
                 });
+              } catch (Throwable ignored) {
+                // City search failure must never kill the app.
+              }
             }
         });
     }
@@ -3240,7 +3396,7 @@ public class MainActivity extends Activity {
                                             linkStatusView.setText(linkErrorText(e));
                                     }
                                 });
-                            }
+                            } catch (Throwable ignored) {}
                         }
                     }).start();
                 }
@@ -3345,7 +3501,7 @@ public class MainActivity extends Activity {
                                 linkSyncView.setText(Lang.s("فشلت المزامنة: ") + linkErrorText(e));
                         }
                     });
-                }
+                } catch (Throwable ignored) {}
             }
         }).start();
     }
@@ -3377,9 +3533,16 @@ public class MainActivity extends Activity {
         ui.postDelayed(new Runnable() {
             @Override public void run() {
                 if (!"link".equals(currentScreen)) { linkPolling = false; return; }
-                new Thread(new Runnable() {
-                    @Override public void run() { pollLinkStateOnce(); }
-                }).start();
+                try {
+                    if (activityResumed) {
+                        new Thread(new Runnable() {
+                            @Override public void run() {
+                                try { pollLinkStateOnce(); }
+                                catch (Throwable ignored) {}
+                            }
+                        }).start();
+                    }
+                } catch (Throwable ignored) {}
                 ui.postDelayed(this, 1000);
             }
         }, 300);
@@ -3402,6 +3565,7 @@ public class MainActivity extends Activity {
                         linkNowView.setText(linkErrorText(e));
                 }
             });
+        } catch (Throwable ignored) {
         } finally {
             linkPollBusy.set(false);
         }
@@ -4025,6 +4189,9 @@ public class MainActivity extends Activity {
      * automatic-check toggle in Settings.
      */
     private void maybeAutoCheckUpdates(boolean forceLaunch) {
+        try { maybeAutoCheckUpdatesInner(forceLaunch); } catch (Throwable ignored) {}
+    }
+    private void maybeAutoCheckUpdatesInner(boolean forceLaunch) {
         if (exiting || isFinishing() || updateChecking) return;
         if (!Updater.autoOn(this)) return;
         long now = System.currentTimeMillis();
@@ -4043,6 +4210,9 @@ public class MainActivity extends Activity {
      * per version (later/skip snoozing still applies across sessions).
      */
     private void maybeShowPendingUpdate() {
+        try { maybeShowPendingUpdateInner(); } catch (Throwable ignored) {}
+    }
+    private void maybeShowPendingUpdateInner() {
         Updater.Info info = pendingUpdateInfo;
         if (info == null || exiting || isFinishing()) return;
         if (updateDialog != null && updateDialog.isShowing()) return;
@@ -4097,12 +4267,13 @@ public class MainActivity extends Activity {
                             }
                         }
                     });
-                } catch (final Exception e) {
+                } catch (final Throwable e) {
                     ui.post(new Runnable() {
                         @Override public void run() {
                             updateChecking = false;
-                            Updater.recordCheck(MainActivity.this,
-                                    Lang.s("تعذّر التحقق من التحديثات؛ تحقق من اتصال الإنترنت وحاول مجددًا"));
+                            try { Updater.recordCheck(MainActivity.this,
+                                    Lang.s("تعذّر التحقق من التحديثات؛ تحقق من اتصال الإنترنت وحاول مجددًا")); }
+                            catch (Throwable ignored) {}
                             refreshUpdateStatusView();
                             if (manual && !exiting)
                                 toast(Lang.s("تعذّر التحقق من التحديثات؛ تحقق من اتصال الإنترنت وحاول مجددًا"));
@@ -4363,7 +4534,7 @@ public class MainActivity extends Activity {
                             }
                         }
                     });
-                } catch (final Exception e) {
+                } catch (final Throwable e) {
                     ui.post(new Runnable() {
                         @Override public void run() {
                             updateDownloading = false;

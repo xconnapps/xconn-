@@ -39,10 +39,10 @@ public final class PopupAudio {
                             stopLocked();
                         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
                             if (mp != null) try { mp.setVolume(volume * 0.3f, volume * 0.3f); }
-                            catch (Exception ignored) {}
+                            catch (Throwable ignored) {}
                         } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
                             if (mp != null) try { mp.setVolume(volume, volume); }
-                            catch (Exception ignored) {}
+                            catch (Throwable ignored) {}
                         }
                     }
                 }
@@ -50,6 +50,9 @@ public final class PopupAudio {
 
     /** Play popup audio if enabled. audioUrl may be null/empty -> TTS text. */
     public static synchronized void play(Context ctx, String audioUrl, String ttsText) {
+        try { playInner(ctx, audioUrl, ttsText); } catch (Throwable ignored) {}
+    }
+    private static void playInner(Context ctx, String audioUrl, String ttsText) {
         stopLocked();
         if (!Prefs.popupAudioOn(ctx)) return;
         int pct = Prefs.popupVolumePercent(ctx);
@@ -69,22 +72,22 @@ public final class PopupAudio {
         int pct = Prefs.popupVolumePercent(ctx);
         if (!Prefs.popupAudioOn(ctx) || pct <= 0) { stopLocked(); return; }
         volume = pct / 100f;
-        if (mp != null) try { mp.setVolume(volume, volume); } catch (Exception ignored) {}
+        if (mp != null) try { mp.setVolume(volume, volume); } catch (Throwable ignored) {}
         // TTS volume is fixed per utterance; next popup uses the new level.
     }
 
-    public static synchronized void stop() { stopLocked(); }
+    public static synchronized void stop() { try { stopLocked(); } catch (Throwable ignored) {} }
 
     private static void stopLocked() {
         generation++;
         if (mp != null) {
-            try { mp.stop(); } catch (Exception ignored) {}
-            try { mp.release(); } catch (Exception ignored) {}
+            try { mp.stop(); } catch (Throwable ignored) {}
+            try { mp.release(); } catch (Throwable ignored) {}
             mp = null;
         }
         if (tts != null) {
-            try { tts.stop(); } catch (Exception ignored) {}
-            try { tts.shutdown(); } catch (Exception ignored) {}
+            try { tts.stop(); } catch (Throwable ignored) {}
+            try { tts.shutdown(); } catch (Throwable ignored) {}
             tts = null;
         }
         abandonFocus();
@@ -123,7 +126,7 @@ public final class PopupAudio {
             } else {
                 audioManager.abandonAudioFocus(FOCUS);
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     private static void playUrl(final Context ctx, final String url, final String ttsText, final int gen) {
@@ -150,7 +153,7 @@ public final class PopupAudio {
                         if (gen != generation || p != mp) return;
                         lastStatus = Lang.s("يعمل الصوت الآن");
                         try { p.setVolume(volume, volume); p.start(); }
-                        catch (Exception ignored) {}
+                        catch (Throwable ignored) {}
                     }
                 }
             });
@@ -165,13 +168,13 @@ public final class PopupAudio {
                         if (gen != generation) return true;
                         // Streaming failed: download to cache and play the
                         // local file (robust on receiver firmwares), else TTS.
-                        if (mp != null) { try { mp.release(); } catch (Exception ignored) {} mp = null; }
+                        if (mp != null) { try { mp.release(); } catch (Throwable ignored) {} mp = null; }
                         final String fUrl = url;
                         new Thread(new Runnable() {
                             @Override public void run() {
                                 String local = null;
                                 try { local = Api.downloadAudioToCache(ctx, fUrl); }
-                                catch (Exception ignored) {}
+                                catch (Throwable ignored) {}
                                 synchronized (PopupAudio.class) {
                                     if (gen != generation) return;
                                     if (local != null) {
@@ -221,6 +224,6 @@ public final class PopupAudio {
                     }
                 }
             });
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 }

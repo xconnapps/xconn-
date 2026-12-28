@@ -20,6 +20,9 @@ public class PopupBorderView extends View {
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
     private boolean running = false;
+    private final RectF arcRect = new RectF();
+    private final RectF frameRect = new RectF();
+    private final RectF innerRect = new RectF();
     private long startMs = System.currentTimeMillis();
 
     public PopupBorderView(Context c) {
@@ -80,6 +83,10 @@ public class PopupBorderView extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
+        try { drawBorder(canvas); }
+        catch (Throwable t) { running = false; }
+    }
+    private void drawBorder(Canvas canvas) {
         super.onDraw(canvas);
         int w = getWidth(), h = getHeight();
         if (w == 0 || h == 0) return;
@@ -87,13 +94,15 @@ public class PopupBorderView extends View {
         double t = running ? (System.currentTimeMillis() - startMs) / 1000.0 : 0;
         float inset = 3.5f * d;
         float radius = 18f * d;
-        RectF rect = new RectF(inset, inset, w - inset, h - inset);
+        frameRect.set(inset, inset, w - inset, h - inset);
+        RectF rect = frameRect;
 
         // Double gold frame.
         stroke.setStrokeWidth(Math.max(1.4f, 1.8f * d));
         stroke.setAlpha(235);
         canvas.drawRoundRect(rect, radius, radius, stroke);
-        RectF inner = new RectF(inset + 5f * d, inset + 5f * d, w - inset - 5f * d, h - inset - 5f * d);
+        innerRect.set(inset + 5f * d, inset + 5f * d, w - inset - 5f * d, h - inset - 5f * d);
+        RectF inner = innerRect;
         stroke.setStrokeWidth(Math.max(1f, 0.9f * d));
         stroke.setAlpha(120);
         canvas.drawRoundRect(inner, radius - 4f * d, radius - 4f * d, stroke);
@@ -140,17 +149,18 @@ public class PopupBorderView extends View {
                     float mx = x + (w - 2 * inset) / count / 2f;
                     float ar = 11f * d;
                     stroke.setAlpha(90);
-                    RectF arc = new RectF(mx - ar, y - ar, mx + ar, y + ar);
+                    arcRect.set(mx - ar, y - ar, mx + ar, y + ar);
+                    RectF arc = arcRect;
                     canvas.drawArc(arc, edge == 0 ? 0 : 180, 180, false, stroke);
                 }
             }
         }
 
         // Corner medallions: rotating star + pulsing ring, clipped by the frame.
-        float[][] corners = {{inset, inset}, {w - inset, inset}, {inset, h - inset}, {w - inset, h - inset}};
         stroke.setStrokeWidth(Math.max(1f, 1.3f * d));
-        for (int i = 0; i < corners.length; i++) {
-            float cx = corners[i][0], cy = corners[i][1];
+        for (int i = 0; i < 4; i++) {
+            float cx = (i == 1 || i == 3) ? w - inset : inset;
+            float cy = i >= 2 ? h - inset : inset;
             float pulse = (15f + 2.2f * (float) Math.sin(t * 2.2 + i * 1.57)) * d;
             stroke.setAlpha(215);
             eightPointStar(canvas, cx, cy, pulse, (float) (t * 30 + i * 45));
@@ -160,6 +170,6 @@ public class PopupBorderView extends View {
             canvas.drawCircle(cx, cy, 2.2f * d, fill);
         }
 
-        if (running) postInvalidateDelayed(33); // ~30fps cap for old TV boxes
+        if (running) postInvalidateDelayed(50); // v1.10.11: ~20fps
     }
 }

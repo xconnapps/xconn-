@@ -92,6 +92,11 @@ public final class Scheduler {
     }
 
     public static void scheduleAll(Context ctx) {
+        // v1.10.11: scheduling runs from receivers/alarms; a failure
+        // here must never take the process down with it.
+        try { scheduleAllInner(ctx); } catch (Throwable ignored) {}
+    }
+    private static void scheduleAllInner(Context ctx) {
         Lang.code(ctx);
         // Verse / dua daily popups
         cancel(ctx, 1001); cancel(ctx, 1002);

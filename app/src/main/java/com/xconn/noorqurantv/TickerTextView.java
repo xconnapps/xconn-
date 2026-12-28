@@ -32,10 +32,23 @@ public class TickerTextView extends View {
 
     private final Runnable frame = new Runnable() {
         @Override public void run() {
-            invalidate();
-            if (running) handler.postDelayed(this, 16);
+            // v1.10.11: was 60fps forever while attached, even when
+            // the window was hidden or the text fitted statically.
+            try {
+                if (!running) return;
+                invalidate();
+                if (needsScroll()) handler.postDelayed(this, 33);
+            } catch (Throwable t) { running = false; }
         }
     };
+    private boolean needsScroll() {
+        int w = getWidth();
+        return w > 0 && textWidth > w - Ui.dp(getContext(), 20);
+    }
+    private void restartFrame() {
+        handler.removeCallbacks(frame);
+        if (running && getWindowVisibility() == VISIBLE) handler.post(frame);
+    }
 
     public TickerTextView(Context ctx, float sp, int color) {
         super(ctx);
@@ -62,14 +75,28 @@ public class TickerTextView extends View {
         textWidth = paint.measureText(text);
         startAt = SystemClock.uptimeMillis();
         invalidate();
+        restartFrame();
     }
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         running = true;
         startAt = SystemClock.uptimeMillis();
-        handler.removeCallbacks(frame);
-        handler.post(frame);
+        restartFrame();
+    }
+    @Override protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility == VISIBLE) restartFrame();
+        else handler.removeCallbacks(frame);
+    }
+    @Override protected void onVisibilityChanged(View changed, int visibility) {
+        super.onVisibilityChanged(changed, visibility);
+        if (visibility == VISIBLE) restartFrame();
+        else handler.removeCallbacks(frame);
+    }
+    @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
+        super.onSizeChanged(w, h, ow, oh);
+        restartFrame();
     }
 
     @Override protected void onDetachedFromWindow() {

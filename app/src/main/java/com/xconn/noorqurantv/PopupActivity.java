@@ -11,13 +11,17 @@ import android.widget.FrameLayout;
 
 /** Fallback popup: same faint top news-ticker bar as the overlay. */
 public class PopupActivity extends Activity {
-    private final Handler handler = new Handler();
+    private final Handler handler = new Handler(android.os.Looper.getMainLooper());
     private String title, body, type, action;
     private int openItem;
     private String audioUrl, ttsText;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        try { onCreateInner(savedInstanceState); }
+        catch (Throwable t) { try { finish(); } catch (Throwable ignored) {} }
+    }
+    private void onCreateInner(Bundle savedInstanceState) {
         setRequestedOrientation(DeviceMode.isPhone(this)
                 ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                 : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
@@ -71,8 +75,8 @@ public class PopupActivity extends Activity {
         return super.onKeyDown(keyCode, event);
     }
     @Override protected void onDestroy() {
-        PopupAudio.stop();
-        handler.removeCallbacksAndMessages(null);
+        try { PopupAudio.stop(); } catch (Throwable ignored) {}
+        try { handler.removeCallbacksAndMessages(null); } catch (Throwable ignored) {}
         super.onDestroy();
     }
 }

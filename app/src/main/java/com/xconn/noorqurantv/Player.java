@@ -31,7 +31,7 @@ public final class Player {
                     if (change == AudioManager.AUDIOFOCUS_LOSS
                             || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                         try { if (mp != null && mp.isPlaying()) mp.pause(); }
-                        catch (Exception ignored) {}
+                        catch (Throwable ignored) {}
                         notifyState();
                     }
                 }
@@ -56,7 +56,7 @@ public final class Player {
                 audioManager.requestAudioFocus(FOCUS, AudioManager.STREAM_MUSIC,
                         AudioManager.AUDIOFOCUS_GAIN);
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
     private static void abandonFocus() {
         try {
@@ -67,7 +67,7 @@ public final class Player {
             } else {
                 audioManager.abandonAudioFocus(FOCUS);
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
 
     public static void setListener(Listener l) { listener = l; }
@@ -76,9 +76,9 @@ public final class Player {
     public static boolean isGeneric() { return genericUrl != null; }
     public static int surah() { return surah; }
     public static boolean isPreparing() { return preparing; }
-    public static boolean isPlaying() { try { return mp != null && mp.isPlaying(); } catch (Exception e) { return false; } }
-    public static int position() { try { return mp != null ? mp.getCurrentPosition() : 0; } catch (Exception e) { return 0; } }
-    public static int duration() { try { return mp != null ? mp.getDuration() : 0; } catch (Exception e) { return 0; } }
+    public static boolean isPlaying() { try { return mp != null && mp.isPlaying(); } catch (Throwable e) { return false; } }
+    public static int position() { try { return mp != null ? mp.getCurrentPosition() : 0; } catch (Throwable e) { return 0; } }
+    public static int duration() { try { return mp != null ? mp.getDuration() : 0; } catch (Throwable e) { return 0; } }
 
     public static void play(final Context ctx, Api.Recitation r, int surahNumber) {
         play(ctx, r, surahNumber, 0);
@@ -98,17 +98,21 @@ public final class Player {
                 @Override public void onPrepared(MediaPlayer p) {
                     if (p != mp) return; // stopped/replaced while preparing
                     preparing = false;
-                    if (startMs > 0) { try { p.seekTo(startMs); } catch (Exception ignored) {} }
-                    p.start();
+                    try {
+                        if (startMs > 0) { try { p.seekTo(startMs); } catch (Throwable ignored) {} }
+                        p.start();
+                    } catch (Throwable ignored) {}
                     notifyState();
                 }
             });
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
                 @Override public void onCompletion(MediaPlayer p) {
-                    if (p == mp) {
-                        if (recitation != null) Prefs.clearResumePosition(ctx, recitation.code, surah);
-                        next(ctx);
-                    }
+                    try {
+                        if (p == mp) {
+                            if (recitation != null) Prefs.clearResumePosition(ctx, recitation.code, surah);
+                            next(ctx);
+                        }
+                    } catch (Throwable ignored) { preparing = false; notifyState(); }
                 }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
@@ -145,7 +149,7 @@ public final class Player {
             mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
                 @Override public void onPrepared(MediaPlayer p) {
                     if (p != mp) return; // stopped/replaced while preparing
-                    preparing = false; p.start(); notifyState();
+                    preparing = false; try { p.start(); } catch (Throwable ignored) {} notifyState();
                 }
             });
             mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
@@ -154,7 +158,7 @@ public final class Player {
                     preparing = false;
                     Runnable cb = genericOnComplete;
                     notifyState();
-                    if (cb != null) cb.run();
+                    if (cb != null) { try { cb.run(); } catch (Throwable ignored) {} }
                 }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
@@ -190,16 +194,16 @@ public final class Player {
                 else if (dur > 0 && pos >= dur - 15000)
                     Prefs.clearResumePosition(ctx, recitation.code, surah);
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
     }
     public static void toggle() {
         if (mp == null) return;
         try {
             if (mp.isPlaying()) mp.pause(); else mp.start();
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
         notifyState();
     }
-    public static void seekTo(int ms) { try { if (mp != null) mp.seekTo(ms); } catch (Exception ignored) {} }
+    public static void seekTo(int ms) { try { if (mp != null) mp.seekTo(ms); } catch (Throwable ignored) {} }
 
     public static void next(Context ctx) { step(ctx, 1); }
     public static void previous(Context ctx) { step(ctx, -1); }
@@ -213,7 +217,7 @@ public final class Player {
     }
 
     public static void release() {
-        if (mp != null) { try { mp.release(); } catch (Exception ignored) {} mp = null; }
+        if (mp != null) { try { mp.release(); } catch (Throwable ignored) {} mp = null; }
         preparing = false;
     }
 
@@ -228,13 +232,16 @@ public final class Player {
         genericTitle = null; genericUrl = null; genericOnComplete = null;
         recitation = null; surah = 0;
         if (mp != null) {
-            try { mp.stop(); } catch (Exception ignored) {}
-            try { mp.release(); } catch (Exception ignored) {}
+            try { mp.stop(); } catch (Throwable ignored) {}
+            try { mp.release(); } catch (Throwable ignored) {}
             mp = null;
         }
         preparing = false;
         abandonFocus();
         notifyState();
     }
-    private static void notifyState() { if (listener != null) listener.onStateChanged(); }
+    private static void notifyState() {
+        try { if (listener != null) listener.onStateChanged(); }
+        catch (Throwable ignored) {}
+    }
 }

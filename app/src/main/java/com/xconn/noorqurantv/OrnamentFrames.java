@@ -233,12 +233,26 @@ public final class OrnamentFrames {
         private final boolean briefOnPhone;
         private boolean ticking = false;
         private long attachedAt = 0;
+        private final Rect visibleRect = new Rect();
         private final Runnable ticker = new Runnable() {
             @Override public void run() {
                 ticking = false;
-                if (shouldAnimate()) { invalidate(); updateTicker(); }
+                try {
+                    if (shouldAnimate()) { invalidate(); updateTicker(); }
+                    else scheduleRecheck();
+                } catch (Throwable t) { ticking = false; }
             }
         };
+        // Attached but scrolled off-screen: recheck slowly instead
+        // of invalidating at animation rate (v1.10.11).
+        private void scheduleRecheck() {
+            if (!ticking && isAttachedToWindow() && getVisibility() == VISIBLE
+                    && getWindowVisibility() == VISIBLE
+                    && !(briefOnPhone && DeviceMode.isPhone(getContext())
+                         && SystemClock.uptimeMillis() - attachedAt >= 2600)) {
+                ticking = true; postDelayed(ticker, 500);
+            }
+        }
 
         public FrameView(Context c, int style, boolean briefOnPhone) {
             super(c);
@@ -255,7 +269,8 @@ public final class OrnamentFrames {
                 return false;
             if (briefOnPhone && DeviceMode.isPhone(getContext()))
                 return SystemClock.uptimeMillis() - attachedAt < 2600;
-            return true;
+            if (!getGlobalVisibleRect(visibleRect)) return false;
+            return getHeight() <= 0 || visibleRect.height() > getHeight() * 0.35f;
         }
         private void updateTicker() {
             if (shouldAnimate()) {
@@ -303,7 +318,18 @@ public final class OrnamentFrames {
         private final Runnable ticker = new Runnable() {
             @Override public void run() {
                 ticking = false;
-                if (shouldAnimate()) { invalidate(); updateTicker(); }
+                try {
+                    if (shouldAnimate()) { invalidate(); updateTicker(); }
+                    else if (style != 0 && isAttachedToWindow()
+                            && getVisibility() == VISIBLE
+                            && getWindowVisibility() == VISIBLE
+                            && !(DeviceMode.isPhone(getContext())
+                                 && SystemClock.uptimeMillis() - attachedAt >= 2600)) {
+                        // Off-screen panel in a long list: slow recheck
+                        // only (was a 10fps ticker per panel, v1.10.11).
+                        ticking = true; postDelayed(ticker, 500);
+                    }
+                } catch (Throwable t) { ticking = false; }
             }
         };
 
