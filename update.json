@@ -1,26 +1,26 @@
 {
-  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.8/XconnNoorQuranTV.apk",
-  "versionCode": 22,
-  "versionName": "1.10.8",
+  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.9/XconnNoorQuranTV.apk",
+  "versionCode": 23,
+  "versionName": "1.10.9",
   "mandatory": true,
   "releaseDate": "2026-12-28",
-  "sha256": "ed824bfa40ff727db2b28c2df2fdcefc44975e740c535e53d6e31860d4d08ca8",
-  "notesAr": "1.10.8: عند توفر إصدار جديد تظهر نافذة التحديث تلقائيًا في الواجهة الرئيسية دون الذهاب للإعدادات أو التحقق يدويًا؛ يفحص التطبيق عند كل تشغيل وعند العودة للرئيسية وكل 15 دقيقة أثناء فتحه. تحديث إجباري.",
-  "notesEn": "1.10.8: When a new version is available, the update window now appears automatically on the home screen without opening Settings or checking manually; the app checks at every startup, on returning home, and every 15 minutes while open. Mandatory update.",
-  "notesFr": "1.10.8 : Quand une nouvelle version est disponible, la fenêtre de mise à jour apparaît automatiquement sur l'écran d'accueil sans ouvrir les Réglages ni vérifier manuellement ; l'application vérifie à chaque démarrage, au retour à l'accueil et toutes les 15 minutes. Mise à jour obligatoire.",
+  "sha256": "321b8a296223874d0dac6c3f85587eb112b76612f08616d4acd70d59d1e077c3",
+  "notesAr": "1.10.9: أزرار نافذة التحديث ثابتة في أسفل النافذة دائمًا ولا تختفي مهما كثرت الإضافات، وقائمة الإضافات تمرّر داخل مساحتها فوق الأزرار. تحديث إجباري.",
+  "notesEn": "1.10.9: The update window buttons now stay pinned at the bottom of the window and never disappear however many additions there are; the additions list scrolls inside its own area above the buttons. Mandatory update.",
+  "notesFr": "1.10.9 : Les boutons de la fenêtre de mise à jour restent désormais toujours fixés en bas de la fenêtre et ne disparaissent plus, quel que soit le nombre de nouveautés ; la liste des nouveautés défile dans son espace au-dessus des boutons. Mise à jour obligatoire.",
   "changelogAr": [
-    "نافذة التحديث تأتي في الواجهة الرئيسية تلقائيًا عند توفر إصدار جديد، دون الحاجة لدخول الإعدادات أو ضغط التحقق يدويًا (كان الفحص التلقائي مخنوقًا بمرة كل 8 ساعات عند التشغيل فقط)",
-    "فحص تلقائي عند كل تشغيل للتطبيق، وعند كل عودة للواجهة الرئيسية (بفاصل حماية دقيقة بين الجلبات)، وعند العودة للتطبيق من الخلفية، وكل 15 دقيقة أثناء بقائه مفتوحًا",
-    "لا تظهر النافذة فوق البث بملء الشاشة، والتحديث الاختياري لا يقاطع تشغيلًا جاريًا بل ينتظر الرئيسية ولا يزعج أكثر من مرة في الجلسة؛ الإجباري يظهر في الرئيسية/عند بدء التشغيل، مع بقاء الفحص اليدوي ومفتاح التحقق التلقائي كما هما"
+    "إصلاح اختفاء زر «تحديث الآن» من أسفل نافذة التحديث عندما تكون الإضافات كثيرة: الأزرار (تحديث الآن، ولاحقًا/تخطي في التحديث الاختياري) ثابتة في نفس المكان أسفل النافذة دائمًا",
+    "الملاحظات وقائمة الإضافات تمرّر داخل مساحة محدودة فوق الأزرار مهما طالت، على الرسيفر بالريموت (التركيز يبدأ على تحديث الآن وينزل إليه من قائمة الإضافات) وعلى الهاتف باللمس، بكل اللغات",
+    "نص آية اليوم ودعاء اليوم متمركز في وسط المربع تمامًا أفقيًا وعموديًا داخل إطاره المزخرف، على الرسيفر والهاتف وبكل اللغات"
   ],
   "changelogEn": [
-    "The update window now comes to the home screen automatically when a new version is available, without opening Settings or checking manually (automatic check was throttled to once every 8 hours at startup only)",
-    "Automatic check at every app startup, on every return to the home screen (with a one-minute anti-hammer gap between fetches), on returning to the app, and every 15 minutes while it stays open",
-    "Never over live fullscreen, and an optional update never interrupts playback—it waits for the home screen and prompts at most once per session; a mandatory update shows on home/startup, with manual check and the automatic-check toggle unchanged"
+    "Fixed the «Update now» button disappearing from the bottom of the update window when there are many additions: the buttons (Update now, and Later/Skip for optional updates) now stay pinned in the same place at the bottom of the window",
+    "The notes and additions list scroll inside a bounded area above the buttons however long they are, by remote on the receiver (focus starts on Update now and moves down to it from the additions list) and by touch on the phone, in all languages",
+    "The ayah-of-the-day and dua-of-the-day text now sits exactly in the middle of its box, centred horizontally and vertically inside its ornate frame, on receiver and phone in all languages"
   ],
   "changelogFr": [
-    "La fenêtre de mise à jour arrive automatiquement sur l'écran d'accueil quand une nouvelle version est disponible, sans ouvrir les Réglages ni vérifier manuellement (la vérification automatique était limitée à une fois toutes les 8 heures au démarrage)",
-    "Vérification automatique à chaque démarrage, à chaque retour à l'écran d'accueil (avec une minute de protection entre les requêtes), au retour dans l'application et toutes les 15 minutes pendant qu'elle reste ouverte",
-    "Jamais par-dessus le direct en plein écran, et une mise à jour facultative n'interrompt pas la lecture : elle attend l'écran d'accueil et ne s'affiche qu'une fois par session ; une mise à jour obligatoire s'affiche à l'accueil/au démarrage, vérification manuelle et interrupteur automatique inchangés"
+    "Correction de la disparition du bouton « Mettre à jour » en bas de la fenêtre de mise à jour quand les nouveautés sont nombreuses : les boutons (Mettre à jour, et Plus tard/Ignorer pour les mises à jour facultatives) restent désormais fixés au même endroit en bas de la fenêtre",
+    "Les notes et la liste des nouveautés défilent dans un espace limité au-dessus des boutons, quelle que soit leur longueur, à la télécommande sur le récepteur (le focus commence sur Mettre à jour et y descend depuis la liste) et au tactile sur le téléphone, dans toutes les langues",
+    "Le texte du verset du jour et de l'invocation du jour est désormais exactement au milieu de son cadre, centré horizontalement et verticalement dans son cadre ornemental, sur récepteur et téléphone dans toutes les langues"
   ]
 }

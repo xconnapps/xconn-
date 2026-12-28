@@ -772,6 +772,26 @@ public class MainActivity extends Activity {
         if (panel instanceof OrnamentFrames.PanelLayout)
             ((OrnamentFrames.PanelLayout) panel).setOrnamentStyle(OrnamentFrames.SHAPE2);
     }
+    /**
+     * v1.10.9 (Ali): ayah/dua-of-the-day text sits exactly in the middle
+     * of its box — centred horizontally and vertically, TV and phone,
+     * every language. The panel gets a minimum height and centre gravity
+     * so the whole text block is vertically centred inside the ornate
+     * frame; each line is full-width with centred text. Font sizes and
+     * the ornament frame are untouched; long texts still grow the box.
+     */
+    private void centerInBox(LinearLayout panel, int minHeightDp) {
+        panel.setGravity(Gravity.CENTER);
+        panel.setMinimumHeight(Ui.dp(this, minHeightDp));
+    }
+    private TextView centeredLine(TextView t) {
+        t.setGravity(Gravity.CENTER);
+        t.setTextAlignment(View.TEXT_ALIGNMENT_CENTER);
+        t.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        return t;
+    }
 
     /**
      * Layout params for a child of a row that becomes vertical on the
@@ -973,11 +993,12 @@ public class MainActivity extends Activity {
         String[] verse = Scheduler.verseForToday();
         LinearLayout versePanel = Ui.panel(this, false);
         ornament2(versePanel);
-        versePanel.addView(Ui.text(this, Lang.s("آية اليوم"), phoneMode ? 15 : 17, Ui.GOLD, true));
+        centerInBox(versePanel, phoneMode ? 104 : 112);
+        versePanel.addView(centeredLine(Ui.text(this, Lang.s("آية اليوم"), phoneMode ? 15 : 17, Ui.GOLD, true)));
         TextView verseText = Ui.text(this, verse[0], phoneMode ? 16 : 17, Ui.TEXT, false);
         Fonts.applyQuran(verseText);
-        versePanel.addView(verseText);
-        versePanel.addView(muted(Lang.s(verse[1])));
+        versePanel.addView(centeredLine(verseText));
+        versePanel.addView(centeredLine(muted(Lang.s(verse[1]))));
         content.addView(versePanel, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 6)));
 
@@ -2538,10 +2559,11 @@ public class MainActivity extends Activity {
         String[] dua = Ramadan.duaForToday();
         LinearLayout duaPanel = Ui.panel(this, false);
         ornament2(duaPanel);
-        duaPanel.addView(Ui.text(this, Lang.s("دعاء وتشجيع اليوم"), 17, Ui.GOLD, true));
+        centerInBox(duaPanel, phoneMode ? 104 : 112);
+        duaPanel.addView(centeredLine(Ui.text(this, Lang.s("دعاء وتشجيع اليوم"), 17, Ui.GOLD, true)));
         ramadanDuaText = Ui.text(this, dua[0], 19, Ui.TEXT, false);
-        duaPanel.addView(ramadanDuaText);
-        duaPanel.addView(muted(Lang.s(dua[1])));
+        duaPanel.addView(centeredLine(ramadanDuaText));
+        duaPanel.addView(centeredLine(muted(Lang.s(dua[1]))));
         content.addView(duaPanel, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 6)));
         content.addView(muted(Lang.s("تكرار نوافذ العد التنازلي قابل للتحكم من الإعدادات: تلقائي (الافتراضي: أسبوعيًا مساء الجمعة 20:00، ويوميًا 20:00 قبل رمضان بـ30 يومًا)، ")
@@ -3749,21 +3771,27 @@ public class MainActivity extends Activity {
         TextView subView = Ui.text(this, sub.toString(), 15, Ui.TEXT, true);
         subView.setGravity(Gravity.CENTER);
         col.addView(subView);
-        if (info.notes() != null && !info.notes().isEmpty()) {
-            TextView notes = Ui.text(this, info.notes(), 14, Ui.MUTED, false);
-            notes.setGravity(Gravity.CENTER);
-            notes.setPadding(0, Ui.dp(this, 4), 0, 0);
-            col.addView(notes);
-        }
 
-        TextView changesTitle = Ui.text(this, Lang.s("جميع الإضافات والمميزات في هذا التحديث:"), 15, Ui.GOLD, true);
-        changesTitle.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 4));
-        col.addView(changesTitle);
+        // v1.10.9: notes + changelog live inside ONE bounded scroll area
+        // that takes all leftover height (weight), while progress and the
+        // action buttons are pinned below it. However long the additions
+        // are, they scroll inside their area and can never push
+        // «تحديث الآن» (or later/skip) off the bottom of the window.
         ScrollView changesScroll = new ScrollView(this);
+        changesScroll.setId(View.generateViewId());
         changesScroll.setBackgroundResource(R.drawable.scroll_focus_bg);
         changesScroll.setFocusable(true);
         changesScroll.setFocusableInTouchMode(!phoneMode);
         LinearLayout changes = Ui.column(this);
+        if (info.notes() != null && !info.notes().isEmpty()) {
+            TextView notes = Ui.text(this, info.notes(), 14, Ui.MUTED, false);
+            notes.setGravity(Gravity.CENTER);
+            notes.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 2));
+            changes.addView(notes);
+        }
+        TextView changesTitle = Ui.text(this, Lang.s("جميع الإضافات والمميزات في هذا التحديث:"), 15, Ui.GOLD, true);
+        changesTitle.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        changes.addView(changesTitle);
         if (info.changelog().isEmpty()) {
             changes.addView(Ui.text(this, Lang.s("• تحسينات وإصلاحات عامة"), 14, Ui.TEXT, false));
         } else {
@@ -3774,9 +3802,10 @@ public class MainActivity extends Activity {
             }
         }
         changesScroll.addView(changes);
-        int screenH = getResources().getDisplayMetrics().heightPixels;
-        col.addView(changesScroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.min(Ui.dp(this, 230), screenH / 3)));
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        scrollLp.setMargins(0, Ui.dp(this, 6), 0, Ui.dp(this, 6));
+        col.addView(changesScroll, scrollLp);
 
         final ProgressBar progressBar = new ProgressBar(this, null,
                 android.R.attr.progressBarStyleHorizontal);
@@ -3797,6 +3826,13 @@ public class MainActivity extends Activity {
         cancelDownload.setVisibility(View.GONE);
         final Button openInstallSettings = Ui.button(this, Lang.s("فتح إعداد السماح بالتثبيت"), 13);
         openInstallSettings.setVisibility(View.GONE);
+        // D-pad path is explicit: down from the additions scroll lands on
+        // «تحديث الآن», up from any action button returns to the scroll.
+        updateNow.setId(View.generateViewId());
+        changesScroll.setNextFocusDownId(updateNow.getId());
+        updateNow.setNextFocusUpId(changesScroll.getId());
+        later.setNextFocusUpId(changesScroll.getId());
+        skip.setNextFocusUpId(changesScroll.getId());
 
         later.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -3851,7 +3887,7 @@ public class MainActivity extends Activity {
         col.addView(extra);
 
         frame.addView(col, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         frame.addView(new PopupBorderView(this), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
@@ -3864,9 +3900,13 @@ public class MainActivity extends Activity {
             updateDialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             updateDialog.getWindow().setDimAmount(0.72f);
             int screenW = getResources().getDisplayMetrics().widthPixels;
+            int screenH = getResources().getDisplayMetrics().heightPixels;
             int width = Math.min(Ui.dp(this, 760), (int) (screenW * 0.88f));
-            updateDialog.getWindow().setLayout(width,
-                    android.view.WindowManager.LayoutParams.WRAP_CONTENT);
+            // Fixed window height (v1.10.9): the additions scroll inside
+            // the leftover space and the buttons stay pinned at the same
+            // place at the bottom, however many additions there are.
+            int height = (int) (screenH * (phoneMode ? 0.94f : 0.92f));
+            updateDialog.getWindow().setLayout(width, height);
         }
         updateDialog.setOnKeyListener(new DialogInterface.OnKeyListener() {
             @Override public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
