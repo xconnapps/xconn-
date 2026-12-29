@@ -6890,18 +6890,22 @@ public class MainActivity extends Activity {
         content.addView(phoneTopBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                 Ui.dp(this, phoneMode ? 56 : 48), Ui.dp(this, 3)));
         content.addView(muted(Lang.s("امسح الباركود بهاتفك لتحميل التطبيق على هاتف أندرويد، أو للتحكم بالرسيفر من الهاتف وهو على نفس شبكة الواي فاي.")));
-        final String[] langCodes = {"ar", "en", "fr"};
-        final String[] langLabels = {"العربية", "English", "Français"};
+        // v1.10.47 (Ali): default follows the device language
+        // automatically; a manual choice stays saved and wins.
+        final String[] langCodes = {"auto", "ar", "en", "fr"};
+        final String[] langLabels = {Lang.s("حسب لغة الجهاز (تلقائي)"),
+                "العربية", "English", "Français"};
         final Button langBtn = Ui.button(this,
-                Lang.t(this, "language") + ": " + Lang.name(Lang.code(this)), 13);
+                Lang.t(this, "language") + ": " + (Lang.isAuto(this)
+                        ? Lang.s("حسب لغة الجهاز (تلقائي)") + " (" + Lang.name(Lang.code(this)) + ")"
+                        : Lang.name(Lang.code(this))), 13);
         langBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(MainActivity.this)
                         .setTitle(Lang.t(MainActivity.this, "language"))
                         .setItems(langLabels, new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int which) {
-                                Prefs.sp(MainActivity.this).edit()
-                                        .putString("ui_lang", langCodes[which]).apply();
+                                Lang.setChoice(MainActivity.this, langCodes[which]);
                                 history.clear();
                                 Lang.code(MainActivity.this);
                                 recitations = null; recitationsError = null;
@@ -6913,6 +6917,7 @@ public class MainActivity extends Activity {
             }
         });
         content.addView(langBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("لغة التطبيق تتبع لغة الجهاز تلقائيًا، واختيارك اليدوي هنا يبقى محفوظًا ويتقدّم عليها. اللغات المتاحة: العربية والإنجليزية والفرنسية.")));
         content.addView(muted(Lang.s("عند اختيار الإنجليزية أو الفرنسية تظهر ترجمة الآية أثناء التلاوة والقراءة، وترجمة الأذكار بجانب النص العربي حيث توفرت.")));
         final Button animBtn = Ui.button(this,
                 Lang.s("الزخارف الذهبية المتحركة: ") + (Prefs.animationOn(this) ? Lang.s("مفعّلة") : Lang.s("معطّلة")), 16);

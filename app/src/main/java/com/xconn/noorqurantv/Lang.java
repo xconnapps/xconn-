@@ -1,7 +1,10 @@
 package com.xconn.noorqurantv;
 
 import android.content.Context;
+import android.content.res.Configuration;
+import android.os.Build;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -15,9 +18,70 @@ public final class Lang {
     public static final String AR = "ar", EN = "en", FR = "fr";
 
     private static volatile String current = AR;
+
+    /**
+     * v1.10.47 (Ali): the app language follows the device language
+     * automatically. A manual choice in Settings is saved as
+     * "ui_lang" and always wins; with no manual choice saved (or
+     * "auto" chosen again) the device's preferred language is
+     * detected on every read, so changing the device language
+     * changes the app too. Supported interface languages are
+     * Arabic, English and French; Arabic-script device languages
+     * fall back to Arabic, any other unsupported language to
+     * English.
+     */
+    public static boolean isAuto(Context c) {
+        if (c == null) return false;
+        String v = Prefs.sp(c).getString("ui_lang", null);
+        return !(AR.equals(v) || EN.equals(v) || FR.equals(v));
+    }
+
+    /** Save a manual choice, or null/"auto" to follow the device. */
+    public static void setChoice(Context c, String choice) {
+        if (AR.equals(choice) || EN.equals(choice) || FR.equals(choice)) {
+            Prefs.sp(c).edit().putString("ui_lang", choice).apply();
+        } else {
+            Prefs.sp(c).edit().remove("ui_lang").apply();
+        }
+        code(c);
+    }
+
+    private static String mapDeviceLanguage(String lang) {
+        if (lang == null) return null;
+        lang = lang.toLowerCase(Locale.US);
+        if (AR.equals(lang)) return AR;
+        if (EN.equals(lang)) return EN;
+        if (FR.equals(lang)) return FR;
+        // Arabic-script languages: the Arabic interface (with the
+        // Qur'an text itself) is the closest of the three.
+        if ("ur".equals(lang) || "fa".equals(lang) || "ps".equals(lang)
+                || "ckb".equals(lang) || "sd".equals(lang) || "ug".equals(lang)
+                || "prs".equals(lang) || "bal".equals(lang)) return AR;
+        return null;
+    }
+
+    /** The device's preferred language, mapped to ar/en/fr. */
+    public static String deviceCode(Context c) {
+        try {
+            Configuration cfg = c.getResources().getConfiguration();
+            if (Build.VERSION.SDK_INT >= 24 && cfg.getLocales() != null) {
+                for (int i = 0; i < cfg.getLocales().size(); i++) {
+                    String mapped = mapDeviceLanguage(cfg.getLocales().get(i).getLanguage());
+                    if (mapped != null) return mapped;
+                }
+            } else if (cfg.locale != null) {
+                String mapped = mapDeviceLanguage(cfg.locale.getLanguage());
+                if (mapped != null) return mapped;
+            }
+        } catch (Throwable ignored) {}
+        String mapped = mapDeviceLanguage(Locale.getDefault().getLanguage());
+        return mapped != null ? mapped : EN;
+    }
+
     public static String code(Context c) {
-        String v = c == null ? current : Prefs.sp(c).getString("ui_lang", AR);
-        current = (EN.equals(v) || FR.equals(v)) ? v : AR;
+        if (c == null) return current;
+        String v = Prefs.sp(c).getString("ui_lang", null);
+        current = (AR.equals(v) || EN.equals(v) || FR.equals(v)) ? v : deviceCode(c);
         return current;
     }
     public static String current() { return current; }
@@ -94,6 +158,8 @@ public final class Lang {
     static {
         String[][] rows = {
             {"امسح الباركود بهاتفك لتحميل التطبيق أو التحكم بالرسيفر","Scan the QR code to download the app or control the receiver","Scannez le code QR pour télécharger l'application ou contrôler le récepteur"},
+            {"حسب لغة الجهاز (تلقائي)","Follow device language (automatic)","Selon la langue de l'appareil (automatique)"},
+            {"لغة التطبيق تتبع لغة الجهاز تلقائيًا، واختيارك اليدوي هنا يبقى محفوظًا ويتقدّم عليها. اللغات المتاحة: العربية والإنجليزية والفرنسية.","The app language follows the device language automatically, and your manual choice here stays saved and takes precedence. Available languages: Arabic, English and French.","La langue de l'application suit automatiquement celle de l'appareil, et votre choix manuel ici reste enregistré et prime. Langues disponibles : arabe, anglais et français."},
             {"ملء الشاشة","Full screen","Plein écran"},
             {"المصحف المجوّد","Coloured tajweed mushaf","Mushaf tajweed coloré"},
             {"زر «المصحف المجوّد» في صفحة قراءة كل سورة يفتح صفحة السورة نفسها في مصحف التجويد الملوّن بموقع سورة قرآن، لأن شروط الموقع ترحّب بالروابط وتمنع نسخ أقسامه الكبيرة إلى تطبيق آخر والسحب الآلي المكثف؛ فلا تُنسخ آياته الملوّنة داخل التطبيق إلا بإذن كتابي من الموقع.","The 'Coloured tajweed mushaf' button on each surah's reading page opens that surah's own page in SurahQuran's coloured tajweed mushaf, because the site's terms welcome links but forbid copying large sections of it into another app and heavy automated scraping; its coloured ayat are not copied into the app without the site's written permission.","Le bouton « Mushaf tajweed coloré » sur la page de lecture de chaque sourate ouvre la page de cette sourate dans le mushaf tajweed coloré de SurahQuran, car les conditions du site accueillent les liens mais interdisent de copier de grandes sections dans une autre application et l'extraction automatisée massive ; ses versets colorés ne sont pas copiés dans l'application sans l'autorisation écrite du site."},
