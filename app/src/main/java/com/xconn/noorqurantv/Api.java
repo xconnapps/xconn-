@@ -406,8 +406,36 @@ public final class Api {
      * first; readings follow ordered murattal, mujawwad,
      * muallim, other, tarawih, translated last.
      */
+    /** v1.10.46 (Ali: delete every translated reciter/reading):
+     *  a translated reading is identified by its style, its
+     *  mushaf path/code, or a name/riwayah/note that says so.
+     *  The reciter's own Arabic readings never match. */
+    private static boolean isTranslatedReading(Recitation r) {
+        if (r == null) return false;
+        if ("translated".equals(r.style)) return true;
+        if (r.assabileMoshaf != null
+                && r.assabileMoshaf.contains("translated")) return true;
+        if (r.code != null && r.code.contains("translated")) return true;
+        String hay = normalize((r.reciterName == null ? "" : r.reciterName)
+                + " " + (r.riwayah == null ? "" : r.riwayah)
+                + " " + (r.assabileNote == null ? "" : r.assabileNote));
+        return hay.contains("مترجم") || hay.contains("translated");
+    }
+
+    private static List<Recitation> withoutTranslated(
+            List<Recitation> in) {
+        List<Recitation> out = new ArrayList<>();
+        for (Recitation r : in) if (!isTranslatedReading(r)) out.add(r);
+        return out;
+    }
+
     private static List<Recitation> expandAssabileMoshafs(Context ctx,
-            List<Recitation> primaries) {
+            List<Recitation> primariesIn) {
+        // v1.10.46: translated primaries (if a source ever lists
+        // one as its own entry) are dropped here too, so the
+        // reciters list, search and phone direct-choice, which
+        // all read this one list, never show them.
+        List<Recitation> primaries = withoutTranslated(primariesIn);
         java.util.Map<String, List<String[]>> bySlug =
                 new java.util.HashMap<>();
         try {
@@ -425,7 +453,7 @@ public final class Api {
             }
             br.close();
         } catch (Throwable ignored) {
-            return primaries; // catalog missing: primary list as before
+            return primaries; // catalog missing: filtered primaries
         }
         List<Recitation> out = new ArrayList<>(primaries);
         java.util.Set<String> codes = new java.util.HashSet<>();
@@ -448,6 +476,8 @@ public final class Api {
                     new java.util.HashMap<>();
             for (String[] p : subs) {
                 String path = p[1], label = p[2];
+                // v1.10.46 (Ali): no translated readings at all.
+                if (path.contains("translated")) continue;
                 String code = "assabile:" + path.substring(1);
                 if (codes.contains(code)) continue;
                 codes.add(code);
@@ -753,7 +783,10 @@ public final class Api {
                         java.util.regex.Matcher lm = java.util.regex.Pattern
                                 .compile("href=\"(/" + java.util.regex.Pattern.quote(r.assabileSlug)
                                         + "/moshaf/[^\"]+)\"").matcher(html);
-                        while (lm.find()) if (!subs.contains(lm.group(1)))
+                        while (lm.find()) if (!subs.contains(lm.group(1))
+                                // v1.10.46: never borrow a
+                                // translated reading's audio.
+                                && !lm.group(1).contains("translated"))
                             subs.add(lm.group(1));
                         java.util.Collections.sort(subs,
                                 new java.util.Comparator<String>() {

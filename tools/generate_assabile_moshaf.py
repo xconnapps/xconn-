@@ -8,7 +8,8 @@ links (/ <slug>/moshaf/<reading>) with their Arabic labels
 into its own selectable recitation (v1.10.26, Ali: add ALL of a
 reciter's readings/riwayahs on Assabile as separate recitations).
 
-First run 2026-12-28: 249 subpages across 110 reciters.
+First run 2026-12-28: 249 subpages across 110 reciters;
+translated readings excluded since v1.10.46 (Ali), leaving 221.
 Uses curl (the site truncates urllib reads) with modest parallelism.
 """
 import html
@@ -46,7 +47,8 @@ def main():
                          + r'/moshaf/[^"]+)"[^>]*>(.*?)</a>', re.S)
         for m in pat.finditer(h):
             path, inner = m.group(1), m.group(2)
-            if path in seen:
+            if path in seen or "translated" in path:
+                # v1.10.46 (Ali): no translated readings.
                 continue
             seen.add(path)
             label = html.unescape(re.sub(r"<[^>]+>", " ", inner))

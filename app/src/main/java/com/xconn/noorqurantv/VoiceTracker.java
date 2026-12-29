@@ -43,6 +43,21 @@ public final class VoiceTracker {
     private boolean listening = false;
     private int hardFailures = 0;
     private boolean unavailableReported = false;
+    // v1.10.45 (Ali: the recitation closes every second with
+    // voice tracking on): many recognizers ignore the minimum
+    // utterance extras and error out almost immediately
+    // (NO_MATCH / timeout / busy), and every restart grabs
+    // transient audio focus and beeps/ducks the recitation.
+    // Restarting after ~1s therefore cut the reading every
+    // second. Sessions are now spaced at least MIN_GAP apart,
+    // empty/fast sessions back off progressively, and a
+    // recognizer that keeps failing fast is given up quietly
+    // for the session instead of spinning against playback.
+    private static final long MIN_SESSION_GAP_MS = 8000;
+    private long lastStartMs = 0;
+    private long sessionStartMs = 0;
+    private int emptyStreak = 0;
+    private int restartSeq = 0;
 
     public VoiceTracker(Context ctx, Listener listener) {
         this.ctx = ctx.getApplicationContext();
@@ -62,6 +77,8 @@ public final class VoiceTracker {
             if (!isAvailable(ctx)) { reportUnavailable(); return; }
             wanted = true;
             hardFailures = 0;
+            emptyStreak = 0;
+            lastStartMs = 0;
             startOnce();
         } catch (Throwable t) { reportUnavailable(); }
     }
@@ -69,6 +86,7 @@ public final class VoiceTracker {
     public void stop() {
         wanted = false;
         listening = false;
+        restartSeq++;
         try { ui.removeCallbacksAndMessages(null); } catch (Throwable ignored) {}
         try {
             if (recognizer != null) {
@@ -91,13 +109,47 @@ public final class VoiceTracker {
     private void restartLater(long delayMs) {
         if (!wanted) return;
         listening = false;
+        // Never restart listening sooner than MIN_SESSION_GAP_MS
+        // after the previous start, whatever the recognizer did.
+        long sinceStart = System.currentTimeMillis() - lastStartMs;
+        long wait = Math.max(delayMs, MIN_SESSION_GAP_MS - sinceStart);
+        final int seq = ++restartSeq;
         try {
             ui.postDelayed(new Runnable() {
                 @Override public void run() {
-                    try { if (wanted) startOnce(); } catch (Throwable ignored) {}
+                    try {
+                        if (!wanted || seq != restartSeq) return;
+                        // Clear any half-open session first so the
+                        // next start cannot fail RECOGNIZER_BUSY
+                        // and loop; its error callback is ignored
+                        // because listening is already false and a
+                        // newer restart owns the sequence.
+                        if (recognizer != null) {
+                            try { recognizer.cancel(); }
+                            catch (Throwable ignored) {}
+                        }
+                        startOnce();
+                    } catch (Throwable ignored) {}
                 }
-            }, delayMs);
+            }, wait);
         } catch (Throwable ignored) {}
+    }
+
+    /** A session that ended almost immediately with nothing
+     *  heard: back off more each time, and after repeated fast
+     *  failures stop quietly for this session (timing tracking
+     *  carries on; playback is never disturbed). Returns true
+     *  when it gave up. */
+    private boolean noteEmptySession() {
+        long lived = System.currentTimeMillis() - sessionStartMs;
+        if (lived >= 4000) { emptyStreak = 0; return false; }
+        emptyStreak++;
+        if (emptyStreak >= 4) { reportUnavailable(); return true; }
+        return false;
+    }
+    private long emptyBackoffMs() {
+        // 8s gap floor applies on top of this in restartLater.
+        return emptyStreak <= 1 ? 4000 : emptyStreak == 2 ? 10000 : 20000;
     }
 
     private void startOnce() {
@@ -120,18 +172,22 @@ public final class VoiceTracker {
                             if (error == SpeechRecognizer.ERROR_NO_MATCH
                                     || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                                     || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-                                // Silence / no match between ayahs: keep
-                                // listening quietly, this is expected.
-                                restartLater(1200);
+                                // Silence / no match between ayahs:
+                                // keep listening, but spaced out —
+                                // never a restart every second
+                                // against the recitation (v1.10.45).
+                                if (!noteEmptySession())
+                                    restartLater(emptyBackoffMs());
                             } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                                 reportUnavailable();
                             } else {
-                                // Network / audio / client errors: back
-                                // off, and give up clearly after repeats
-                                // instead of spinning forever.
+                                // Network / audio / client errors:
+                                // back off progressively, and give
+                                // up quietly after repeats instead
+                                // of spinning against playback.
                                 hardFailures++;
-                                if (hardFailures >= 5) reportUnavailable();
-                                else restartLater(3000);
+                                if (hardFailures >= 4) reportUnavailable();
+                                else restartLater(hardFailures * 8000L);
                             }
                         } catch (Throwable ignored) {}
                     }
@@ -139,8 +195,20 @@ public final class VoiceTracker {
                         try {
                             listening = false;
                             hardFailures = 0;
+                            boolean heard = results != null
+                                    && results.getStringArrayList(
+                                        SpeechRecognizer.RESULTS_RECOGNITION)
+                                        != null
+                                    && !results.getStringArrayList(
+                                        SpeechRecognizer.RESULTS_RECOGNITION)
+                                        .isEmpty();
                             deliver(results);
-                            restartLater(900);
+                            if (heard) {
+                                emptyStreak = 0;
+                                restartLater(2500);
+                            } else if (!noteEmptySession()) {
+                                restartLater(emptyBackoffMs());
+                            }
                         } catch (Throwable ignored) {}
                     }
                     @Override public void onPartialResults(Bundle partial) {
@@ -165,12 +233,14 @@ public final class VoiceTracker {
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200);
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 800);
             listening = true;
+            lastStartMs = System.currentTimeMillis();
+            sessionStartMs = lastStartMs;
             recognizer.startListening(intent);
         } catch (Throwable t) {
             listening = false;
             hardFailures++;
-            if (hardFailures >= 5) reportUnavailable();
-            else restartLater(3000);
+            if (hardFailures >= 4) reportUnavailable();
+            else restartLater(hardFailures * 8000L);
         }
     }
 

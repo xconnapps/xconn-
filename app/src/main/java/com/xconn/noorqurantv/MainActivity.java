@@ -80,6 +80,7 @@ public class MainActivity extends Activity {
     private long voiceAtMs = 0;
     private boolean voiceListeningToastShown = false;
     private boolean voiceUnavailableSession = false;
+    private long voiceNotPlayingSinceMs = 0;
     private String voiceFlatKey = "";
     private List<String> voiceFlatWords;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
@@ -968,7 +969,7 @@ public class MainActivity extends Activity {
                     Prefs.tajweedOn(this) ? Ui.TEXT : Color.WHITE, false);
             Fonts.applyQuran(playerFsText);
             playerFsText.setGravity(Gravity.CENTER);
-            playerFsText.setLineSpacing(0, 1.6f);
+            playerFsText.setLineSpacing(0, 1.18f); // v1.10.44: yellow hugs the word, not a tall square
             fsScroll.addView(playerFsText, new ScrollView.LayoutParams(
                     ScrollView.LayoutParams.MATCH_PARENT,
                     ScrollView.LayoutParams.WRAP_CONTENT));
@@ -1267,7 +1268,8 @@ public class MainActivity extends Activity {
         if (!phoneMode) content.post(new Runnable() {
             @Override public void run() {
               try {
-                View f = findFirstFocusable(content);
+                View f = "player".equals(screen) && playButton != null
+                        ? playButton : findFirstFocusable(content);
                 // DOWN from any tab lands on the first content item.
                 if (f != null) {
                     if (f.getId() == View.NO_ID) f.setId(View.generateViewId());
@@ -1415,17 +1417,16 @@ public class MainActivity extends Activity {
             if (wasHidden && !passThrough) return true;
         }
         // v1.10.27 (Ali): pressing UP while tracking cut the audio
-        // and broke the tracking position. Cause: focus escaped
-        // the player — UP from the controls landed on the seek
-        // line, UP again on the top menu tabs (and in fullscreen
-        // UP could land on the hidden player/menu buttons behind
-        // the overlay), so the next OK/keys acted on the menu or
-        // hidden prev/next/play and the screen rebuilt. Remote
-        // navigation in the player/fullscreen is now trapped
-        // inside it: UP/DOWN only move between the seek line and
-        // the control row, never to the menu, never scroll, and
-        // never touch playback or the tracking position. Back
-        // still leaves the player as before.
+        // and broke the tracking position, so navigation was
+        // trapped inside the player. v1.10.45 (Ali: with the
+        // player running he cannot arrow to the main options
+        // row and must press Back): UP now walks control row ->
+        // seek line -> main options row directly, and DOWN
+        // walks back the same way. It is focus only — no screen
+        // rebuild, no show() — so playback and tracking are
+        // never touched; choosing a tab with OK leaves the
+        // recitation playing as before. Fullscreen stays
+        // trapped in its overlay (Back exits it first).
         if (!phoneMode && "player".equals(currentScreen)
                 && event.getAction() == KeyEvent.ACTION_DOWN
                 && (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
@@ -1442,12 +1443,24 @@ public class MainActivity extends Activity {
                     return true;
                 }
                 View f = getCurrentFocus();
+                boolean onNav = f != null && navButtons.contains(f);
                 if (up) {
-                    if (f != lightProgress && lightProgress != null)
+                    if (onNav) {
+                        // Already on the main options row: stay
+                        // (key-repeat must not bounce back down).
+                    } else if (f == lightProgress) {
+                        Button tab = navButtonFor("surahs");
+                        if (tab == null) tab = navButtonFor("home");
+                        if (tab != null) tab.requestFocus();
+                    } else if (lightProgress != null) {
                         lightProgress.requestFocus();
+                    }
                 } else {
-                    if (f == lightProgress && playButton != null)
-                        playButton.requestFocus();
+                    if (onNav || f == lightProgress) {
+                        if (playButton != null) playButton.requestFocus();
+                    }
+                    // From the control row DOWN stays: the page
+                    // is one fixed page, never scrolls.
                 }
                 return true;
             } catch (Throwable ignored) { return true; }
@@ -1770,8 +1783,11 @@ public class MainActivity extends Activity {
         int cols = phoneMode ? 4 : 8;
         LinearLayout box = Ui.column(this);
         box.setFocusable(false);
-        int sidePad = Ui.dp(this, phoneMode ? 26 : 58);
-        box.setPadding(sidePad, Ui.dp(this, 2), sidePad, Ui.dp(this, 3));
+        int sidePad = Ui.dp(this, phoneMode ? 26 : 46);
+        // v1.10.44 (Ali's photo): legend was clipped at the
+        // rectangle's bottom edge and unreadable; larger
+        // type/rows and clear space above the bottom band.
+        box.setPadding(sidePad, Ui.dp(this, 5), sidePad, Ui.dp(this, 10));
         for (int r = 0; r < Tajweed.LEGEND.length / cols; r++) {
             LinearLayout row = Ui.row(this);
             row.setBaselineAligned(false);
@@ -1784,7 +1800,7 @@ public class MainActivity extends Activity {
                         Tajweed.colorFor(item[0])), 0, 1,
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
                 TextView tv = Ui.text(this, "",
-                        phoneMode ? 8f : 8.5f, Ui.TEXT, true);
+                        phoneMode ? 8.5f : 9.5f, Ui.TEXT, true);
                 tv.setText(cell);
                 tv.setGravity(Gravity.CENTER);
                 tv.setSingleLine(true);
@@ -1793,7 +1809,7 @@ public class MainActivity extends Activity {
                 tv.setLineSpacing(0, 1f);
                 tv.setPadding(Ui.dp(this, 1), 0, Ui.dp(this, 1), 0);
                 row.addView(tv, new LinearLayout.LayoutParams(
-                        0, Ui.dp(this, phoneMode ? 15 : 17), 1));
+                        0, Ui.dp(this, phoneMode ? 18 : 20), 1));
             }
             box.addView(row, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -2832,7 +2848,11 @@ public class MainActivity extends Activity {
                 b.setNextFocusLeftId(tvBtns[li].getId());
                 b.setNextFocusRightId(tvBtns[ri].getId());
             }
-            lightProgress.setNextFocusUpId(lightProgress.getId());
+            // v1.10.45 (Ali): UP from the seek line reaches the
+            // main options row directly, no Back needed.
+            Button surahsTab = navButtonFor("surahs");
+            lightProgress.setNextFocusUpId(surahsTab != null
+                    ? surahsTab.getId() : lightProgress.getId());
             lightProgress.setNextFocusDownId(playButton.getId());
         }
         if (phoneMode) {
@@ -2900,7 +2920,7 @@ public class MainActivity extends Activity {
                 Prefs.tajweedOn(this) ? Ui.TEXT : Color.WHITE, false);
         Fonts.applyQuran(trackText);
         trackText.setGravity(Gravity.CENTER);
-        trackText.setLineSpacing(0, 1.5f);
+        trackText.setLineSpacing(0, 1.12f); // v1.10.44: yellow hugs the word, not a tall square
         trackText.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
         trackScroll.addView(trackText, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
@@ -2943,7 +2963,7 @@ public class MainActivity extends Activity {
                     / Math.max(0.5f, density);
             int ayahHdp = phoneMode
                     ? Math.round(Math.min(340f, Math.max(230f, screenHdp * 0.42f)))
-                    : Math.round(Math.min(238f, Math.max(172f, screenHdp * 0.44f)));
+                    : Math.round(Math.min(220f, Math.max(150f, screenHdp * 0.40f)));
             View spacerTop = new View(this);
             panel.addView(spacerTop, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -2952,6 +2972,49 @@ public class MainActivity extends Activity {
             afLp.setMargins(rectInset, Ui.dp(this, 4),
                     rectInset, Ui.dp(this, 4));
             panel.addView(ayahCol, afLp);
+            // v1.10.44 (Ali's photo: rectangle gone from the
+            // bottom, rules not fully shown): the fixed box
+            // height was guessed from screen height alone, so
+            // on receivers reporting a high density (few dp of
+            // height) the fixed children overflowed the panel
+            // and the box bottom + legend were clipped off
+            // screen. Now the box is fitted to the MEASURED
+            // panel: never taller than the space left after
+            // every fixed row, so its bottom border and the
+            // whole legend always stay inside the one page.
+            final LinearLayout fitPanel = panel;
+            final LinearLayout fitBox = ayahCol;
+            final int desiredPx = Ui.dp(this, ayahHdp);
+            panel.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override public void onLayoutChange(View v, int l, int t,
+                        int r, int b, int ol, int ot, int orr, int ob) {
+                    try {
+                        if (fitPanel.getHeight() <= 0) return;
+                        int used = fitPanel.getPaddingTop()
+                                + fitPanel.getPaddingBottom();
+                        for (int i = 0; i < fitPanel.getChildCount(); i++) {
+                            View ch = fitPanel.getChildAt(i);
+                            if (ch == fitBox || ch.getVisibility() == View.GONE)
+                                continue;
+                            LinearLayout.LayoutParams lp =
+                                    (LinearLayout.LayoutParams) ch.getLayoutParams();
+                            if (lp != null && lp.weight > 0) continue;
+                            used += ch.getHeight() + (lp == null ? 0
+                                    : lp.topMargin + lp.bottomMargin);
+                        }
+                        LinearLayout.LayoutParams blp =
+                                (LinearLayout.LayoutParams) fitBox.getLayoutParams();
+                        int avail = fitPanel.getHeight() - used
+                                - blp.topMargin - blp.bottomMargin;
+                        if (avail <= 0) return;
+                        int target = Math.min(desiredPx, avail);
+                        if (Math.abs(blp.height - target) > 2) {
+                            blp.height = target;
+                            fitBox.setLayoutParams(blp);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+            });
             View spacer = new View(this);
             panel.addView(spacer, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
@@ -3149,6 +3212,9 @@ public class MainActivity extends Activity {
         try {
             if (voiceTracker != null) { voiceTracker.stop(); voiceTracker = null; }
         } catch (Throwable ignored) {}
+        // v1.10.45: release the player's transient-focus shield.
+        Player.setVoiceTrackingActive(false);
+        voiceNotPlayingSinceMs = 0;
         voiceAyah = -1; voiceWord = -1; voiceAtMs = 0;
         voiceListeningToastShown = false;
     }
@@ -3158,15 +3224,37 @@ public class MainActivity extends Activity {
      *  so it cannot compete with the audio fetch (v1.10.20 lesson). */
     private void syncVoiceTracking() {
         try {
-            boolean want = Prefs.voiceTrackingOn(this) && !voiceUnavailableSession
+            // v1.10.45 (Ali: the recitation closes every second
+            // with voice tracking on): exact word timings already
+            // govern the highlight, so listening then only risks
+            // disturbing playback for nothing — the microphone
+            // runs only where it actually fills a gap.
+            boolean hardWant = Prefs.voiceTrackingOn(this)
+                    && !voiceUnavailableSession
                     && "player".equals(currentScreen) && activityResumed
-                    && Player.isPlaying()
+                    && !trackExact
                     && trackWords != null && !trackWords.isEmpty()
                     && Player.surah() == trackSurah;
-            if (!want) {
+            if (!hardWant) {
                 if (voiceTracker != null) stopVoiceTracking();
                 return;
             }
+            if (!Player.isPlaying()) {
+                // A momentary not-playing flicker (focus grab,
+                // buffering) must not tear the recognizer down
+                // and rebuild it a second later — that rebuild
+                // loop itself cut the recitation every second.
+                // Only a real pause (3s) stops listening.
+                if (voiceTracker != null) {
+                    long now = System.currentTimeMillis();
+                    if (voiceNotPlayingSinceMs == 0)
+                        voiceNotPlayingSinceMs = now;
+                    else if (now - voiceNotPlayingSinceMs > 3000)
+                        stopVoiceTracking();
+                }
+                return;
+            }
+            voiceNotPlayingSinceMs = 0;
             if (Build.VERSION.SDK_INT >= 23
                     && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                             != PackageManager.PERMISSION_GRANTED) {
@@ -3187,8 +3275,10 @@ public class MainActivity extends Activity {
                     }
                     @Override public void onUnavailable() {
                         try {
-                            diagTracking("voice tracking unavailable on this device");
-                            toast(Lang.s("خدمة التعرف على الصوت غير متوفرة على هذا الجهاز؛ يبقى التتبّع بالتوقيتات كما هو"));
+                            // Quiet stop (v1.10.45): no toast
+                            // interrupting the reading; timing
+                            // tracking carries on as it is.
+                            diagTracking("voice tracking unavailable/stopped quietly on this device");
                             stopVoiceTracking();
                             voiceUnavailableSession = true; // do not retry-loop
                         } catch (Throwable ignored) {}
@@ -3198,11 +3288,13 @@ public class MainActivity extends Activity {
                             if (!voiceListeningToastShown) {
                                 voiceListeningToastShown = true;
                                 diagTracking("voice tracking listening");
-                                toast(Lang.s("يستمع التطبيق الآن للتلاوة لتتبّع الكلمة"));
                             }
                         } catch (Throwable ignored) {}
                     }
                 });
+                // Shield the recitation from the recognizer's
+                // transient audio-focus grabs BEFORE it starts.
+                Player.setVoiceTrackingActive(true);
                 voiceTracker.start();
             }
         } catch (Throwable ignored) {}
@@ -4181,7 +4273,7 @@ public class MainActivity extends Activity {
                                 (trackScroll.getWidth() - Ui.dp(this, 24))
                                         / (sp * density * 0.62f));
                         float lines = (float) Math.ceil(chars / charsPerLine);
-                        float needH = lines * sp * density * 1.5f
+                        float needH = lines * sp * density * 1.3f
                                 + Ui.dp(this, 12);
                         if (needH <= trackScroll.getHeight()) break;
                         sp -= 1f;
@@ -7052,7 +7144,7 @@ public class MainActivity extends Activity {
         });
         content.addView(voiceTrackBtn,
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
-        content.addView(muted(Lang.s("خيار إضافي بجانب التتبّع بالتوقيتات: يستمع التطبيق بالميكروفون لصوت التلاوة الجارية ويتعرف على الكلمات ويحدد الكلمة الجارية، خاصة لمن لا توقيتات دقيقة له. دقته تعتمد على خدمة التعرف الصوتي في الجهاز وقرب الميكروفون من الصوت، وقد لا تتوفر الخدمة على كل رسيفر.")));
+        content.addView(muted(Lang.s("خيار إضافي بجانب التتبّع بالتوقيتات: يستمع التطبيق بالميكروفون لصوت التلاوة الجارية ويتعرف على الكلمات ويحدد الكلمة الجارية، ويعمل فقط عند غياب توقيتات كلمات دقيقة حتى لا يزعج التشغيل أبدًا، وإن تعذّر على الجهاز توقف بهدوء وبقي التتبّع بالتوقيتات. دقته تعتمد على خدمة التعرف الصوتي في الجهاز وقرب الميكروفون من الصوت، وقد لا تتوفر الخدمة على كل رسيفر.")));
         content.addView(heading(Lang.s("تنبيهات مكة والمدينة والبث المباشر")));
         content.addView(toggleButton(Lang.s("تذكير بوقت الصلاة في مكة المكرمة (ثابت)"), Prefs.makkahOn(this), "makkah_on"),
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));

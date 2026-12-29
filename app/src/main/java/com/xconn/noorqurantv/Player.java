@@ -73,14 +73,46 @@ public final class Player {
     private static volatile String currentLocalPath = "";
     private static volatile int downloadPct = -1;
 
+    // v1.10.45 (Ali: with voice tracking on, the recitation
+    // closes every second): the speech-recognition service
+    // grabs transient audio focus on every listening restart,
+    // and this listener used to pause the recitation on every
+    // such grab — with restarts about a second apart the
+    // reading was cut every second. While voice tracking is
+    // listening, a TRANSIENT loss (the recognizer) must never
+    // pause the recitation; a permanent loss still does. A
+    // transient pause from anything else now resumes itself
+    // when focus returns instead of staying closed.
+    private static volatile boolean voiceTrackingActive = false;
+    private static volatile boolean pausedByFocus = false;
+    public static void setVoiceTrackingActive(boolean on) {
+        voiceTrackingActive = on;
+    }
     private static final AudioManager.OnAudioFocusChangeListener FOCUS =
             new AudioManager.OnAudioFocusChangeListener() {
                 @Override public void onAudioFocusChange(int change) {
                     try {
-                        if (change == AudioManager.AUDIOFOCUS_LOSS
-                                || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                        if (change == AudioManager.AUDIOFOCUS_LOSS) {
+                            focusHeld = false;
+                            pausedByFocus = false;
                             if (mp != null && mp.isPlaying()) mp.pause();
                             notifyState();
+                        } else if (change
+                                == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                            if (voiceTrackingActive) return;
+                            if (mp != null && mp.isPlaying()) {
+                                mp.pause();
+                                pausedByFocus = true;
+                                notifyState();
+                            }
+                        } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
+                            if (pausedByFocus) {
+                                pausedByFocus = false;
+                                if (mp != null && !mp.isPlaying()) {
+                                    mp.start();
+                                    notifyState();
+                                }
+                            }
                         }
                     } catch (Throwable ignored) {}
                 }
@@ -785,6 +817,7 @@ public final class Player {
             return;
         }
         try {
+            pausedByFocus = false;
             if (mp.isPlaying()) mp.pause();
             else {
                 if (recitation != null) PopupAudio.stopNonPrayer();
@@ -861,6 +894,7 @@ public final class Player {
     }
 
     public static void stopAll() {
+        pausedByFocus = false;
         generation++;
         genericTitle = null; genericUrl = null; genericOnComplete = null;
         recitation = null; surah = 0;
