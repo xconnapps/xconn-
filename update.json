@@ -1,14 +1,14 @@
 {
-  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.55/XconnNoorQuranTV.apk",
-  "versionCode": 69,
-  "versionName": "1.10.55",
+  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.56/XconnNoorQuranTV.apk",
+  "versionCode": 70,
+  "versionName": "1.10.56",
   "mandatory": false,
   "releaseDate": "2026-12-30",
-  "sha256": "be8537820340cae154ba7706fd79bfe5335da5eca566af0729dd4fee57d264a4",
-  "notesAr": "إصدار رسمي اختياري 1.10.55: إصلاح توقف صوت القرآن عند تبديل مقطع الخلفية، حذف الصور والفيديوهات من التطبيق وجلب خلفيات طبيعة وحيوانات وفضاء وثلوج عبر الإنترنت من Pexels تتبدل تلقائيًا بلا بشر.",
-  "notesEn": "Official optional release 1.10.55: Qur'an audio no longer stops when the background clip changes; embedded media removed, nature/animal/space/snow backgrounds stream from Pexels and rotate automatically, no people.",
-  "notesFr": "Version officielle facultative 1.10.55 : l'audio du Coran ne s'arrête plus au changement de fond ; médias intégrés supprimés, fonds nature/animaux/espace/neige diffusés depuis Pexels en rotation automatique, sans personnes.",
-  "changelogAr": "إصدار رسمي اختياري 1.10.55: إصلاح توقف صوت القرآن عند تبديل مقطع الخلفية، حذف الصور والفيديوهات من التطبيق وجلب خلفيات طبيعة وحيوانات وفضاء وثلوج عبر الإنترنت من Pexels تتبدل تلقائيًا بلا بشر.",
-  "changelogEn": "Official optional release 1.10.55: Qur'an audio no longer stops when the background clip changes; embedded media removed, nature/animal/space/snow backgrounds stream from Pexels and rotate automatically, no people.",
-  "changelogFr": "Version officielle facultative 1.10.55 : l'audio du Coran ne s'arrête plus au changement de fond ; médias intégrés supprimés, fonds nature/animaux/espace/neige diffusés depuis Pexels en rotation automatique, sans personnes."
+  "sha256": "90cdae853b8aaa59058d82bdfd357eabef07bd632df7d2aaca772ec898d8044e",
+  "notesAr": "إصدار رسمي اختياري 1.10.56: خلفية ملء الشاشة الافتراضية فيديو يتبدل تلقائيًا، واختيارك الصريح بعدها يبقى محفوظًا.",
+  "notesEn": "Official optional release 1.10.56: fullscreen background defaults to rotating video; your explicit choice afterwards stays saved.",
+  "notesFr": "Version officielle facultative 1.10.56 : le fond plein écran est par défaut une vidéo en rotation ; votre choix explicite ensuite reste enregistré.",
+  "changelogAr": "إصدار رسمي اختياري 1.10.56: خلفية ملء الشاشة الافتراضية فيديو يتبدل تلقائيًا، واختيارك الصريح بعدها يبقى محفوظًا.",
+  "changelogEn": "Official optional release 1.10.56: fullscreen background defaults to rotating video; your explicit choice afterwards stays saved.",
+  "changelogFr": "Version officielle facultative 1.10.56 : le fond plein écran est par défaut une vidéo en rotation ; votre choix explicite ensuite reste enregistré."
 }
