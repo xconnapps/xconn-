@@ -1,14 +1,14 @@
 {
-  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.57/XconnNoorQuranTV.apk",
-  "versionCode": 71,
-  "versionName": "1.10.57",
+  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.58/XconnNoorQuranTV.apk",
+  "versionCode": 72,
+  "versionName": "1.10.58",
   "mandatory": false,
   "releaseDate": "2026-12-30",
-  "sha256": "80e5de5e29f1d7f3a85554b0b08a5ca2ff1966d728255959e131e4df4229bce0",
-  "notesAr": "إصدار اختياري 1.10.57: مقاطع خلفية أطول من 15 ثانية، تركيز على مكة والحرم والأماكن الإسلامية، تبديل سريع سلس دون سواد، عشوائية دون ترتيب، وصوت القرآن لا يتوقف.",
-  "notesEn": "Optional release 1.10.57: background clips longer than 15 seconds, focus on Makkah, the Haram and Islamic places, fast seamless switching with no black frames, random order, Qur'an audio never stops.",
-  "notesFr": "Version facultative 1.10.57 : clips de fond de plus de 15 secondes, accent sur La Mecque, le Haram et les lieux islamiques, transitions rapides sans écran noir, ordre aléatoire, audio du Coran ininterrompu.",
-  "changelogAr": "إصدار اختياري 1.10.57: مقاطع خلفية أطول من 15 ثانية، تركيز على مكة والحرم والأماكن الإسلامية، تبديل سريع سلس دون سواد، عشوائية دون ترتيب، وصوت القرآن لا يتوقف.",
-  "changelogEn": "Optional release 1.10.57: background clips longer than 15 seconds, focus on Makkah, the Haram and Islamic places, fast seamless switching with no black frames, random order, Qur'an audio never stops.",
-  "changelogFr": "Version facultative 1.10.57 : clips de fond de plus de 15 secondes, accent sur La Mecque, le Haram et les lieux islamiques, transitions rapides sans écran noir, ordre aléatoire, audio du Coran ininterrompu."
+  "sha256": "de470196b08d34b653b946127a1ac6dd4d695fe412f4b8a0d4eb9617cdd09384",
+  "notesAr": "إصدار اختياري 1.10.58: أضيفت فيديوهات Pixabay بعد التحقق من رخصتها إلى خلفيات ملء الشاشة؛ Mixkit لم تضاف لأن شروطها لا تجيز الجلب من تطبيق موزع.",
+  "notesEn": "Optional release 1.10.58: Pixabay videos added to fullscreen backgrounds after licence check; Mixkit not added as its terms do not permit fetching from a distributed app.",
+  "notesFr": "Version facultative 1.10.58 : vidéos Pixabay ajoutées aux fonds plein écran après vérification de la licence ; Mixkit non ajouté car ses conditions ne permettent pas la récupération depuis une application distribuée.",
+  "changelogAr": "إصدار اختياري 1.10.58: أضيفت فيديوهات Pixabay بعد التحقق من رخصتها إلى خلفيات ملء الشاشة؛ Mixkit لم تضاف لأن شروطها لا تجيز الجلب من تطبيق موزع.",
+  "changelogEn": "Optional release 1.10.58: Pixabay videos added to fullscreen backgrounds after licence check; Mixkit not added as its terms do not permit fetching from a distributed app.",
+  "changelogFr": "Version facultative 1.10.58 : vidéos Pixabay ajoutées aux fonds plein écran après vérification de la licence ; Mixkit non ajouté car ses conditions ne permettent pas la récupération depuis une application distribuée."
 }
