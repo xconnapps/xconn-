@@ -38,6 +38,11 @@ public final class Scheduler {
     private static PendingIntent pending(Context ctx, int code, String type, String title, String body,
                                          String action, int openItem, String audioUrl, String ttsText,
                                          String soundKind) {
+        return pending(ctx, code, type, title, body, action, openItem, audioUrl, ttsText, soundKind, 0);
+    }
+    private static PendingIntent pending(Context ctx, int code, String type, String title, String body,
+                                         String action, int openItem, String audioUrl, String ttsText,
+                                         String soundKind, int durationSec) {
         Intent i = new Intent(ctx, ReminderReceiver.class);
         i.setAction("com.xconn.noorqurantv.REMIND." + code);
         i.putExtra("type", type);
@@ -48,6 +53,7 @@ public final class Scheduler {
         i.putExtra("audio_url", audioUrl);
         i.putExtra("tts_text", ttsText);
         i.putExtra("sound_kind", soundKind);
+        i.putExtra("duration_sec", durationSec);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         return PendingIntent.getBroadcast(ctx, code, i, flags);
@@ -113,21 +119,38 @@ public final class Scheduler {
         }
         cancel(ctx, 1005);
         if (Prefs.duaOn(ctx) && Prefs.duaMode(ctx) == 0) {
-            // Daily mode rotates the same three types by day (Ali):
-            // diverse dua / Hisn adhkar / life verse — Hisn must not
-            // monopolise the popup.
+            // Daily mode rotates by day among the types the
+            // user left on (Ali v1.10.40): varied dua / Hisn
+            // adhkar with sound / selected life verses /
+            // Ramadan countdown with its virtue and duas —
+            // no type monopolises the popup. Prayer reminders
+            // keep their own times with adhan/approach sound.
             int day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
-            int type = day % 3;
-            String[] d; String action = "quranic"; String title = Lang.s("دعاء وذكر");
-            if (type == 1 && Prefs.hisnPopupOn(ctx)) {
-                d = duaForToday(); action = "hisn"; title = Lang.s("حصن المسلم");
-            } else if (type == 2 && Prefs.verseDuaPopupOn(ctx)) {
-                d = verseDuaForSlot(day); title = Lang.s("آية من القرآن");
+            java.util.List<String> enabled = new java.util.ArrayList<>();
+            if (Prefs.duaVariedOn(ctx)) enabled.add("dua");
+            if (Prefs.hisnPopupOn(ctx)) enabled.add("hisn");
+            if (Prefs.verseDuaPopupOn(ctx)) enabled.add("verse");
+            if (Prefs.ramadanOn(ctx)) enabled.add("ramadan");
+            if (enabled.isEmpty()) enabled.add("dua");
+            String kind = enabled.get(day % enabled.size());
+            String action = "quranic"; String title = Lang.s("دعاء وذكر");
+            String body;
+            if ("hisn".equals(kind)) {
+                String[] d = duaForToday(); action = "hisn"; title = Lang.s("حصن المسلم");
+                body = d[0] + "\n" + Lang.s(d[1]);
+            } else if ("verse".equals(kind)) {
+                String[] d = verseDuaForSlot(day); title = Lang.s("آيات مختارة - تفاؤل وخير");
+                body = d[0] + "\n" + Lang.s(d[1]);
+            } else if ("ramadan".equals(kind)) {
+                action = "ramadan"; title = Lang.s("العد التنازلي لرمضان");
+                body = Ramadan.popupBody(ctx, day);
             } else {
-                d = duaForToday();
+                String[] d = duaForToday();
+                body = d[0] + "\n" + Lang.s(d[1]);
             }
             setAlarm(ctx, nextDaily(Prefs.duaHour(ctx), Prefs.duaMin(ctx)),
-                    pending(ctx, 1002, TYPE_DUA, title, d[0] + "\n" + Lang.s(d[1]), action));
+                    pending(ctx, 1002, TYPE_DUA, title, body, action, 0, null, null, null,
+                            Prefs.popupDurationSecType(ctx, kind)));
         } else if (Prefs.duaOn(ctx)) {
             scheduleDuaInterval(ctx);
         }
@@ -145,15 +168,23 @@ public final class Scheduler {
         }
         // Ramadan countdown popup: frequency from Settings
         // (0 auto smart, 1 daily at set time, 2 every interval, 3 off).
-        cancel(ctx, 1006);
         int ramadanMode = Prefs.ramadanFreqMode(ctx);
+        boolean ramadanChain = ramadanMode == 2
+                && Prefs.duaOn(ctx) && Prefs.duaMode(ctx) == 1;
+        if (!ramadanChain) cancel(ctx, 1006);
         if (ramadanMode == 2) {
-            scheduleRamadanInterval(ctx);
-        } else {
+            // Interval mode: Ramadan is one of the per-type
+            // chains above (own on/off, interval and
+            // duration), not a second alarm — do not cancel
+            // the chain alarm just set.
+            if (!ramadanChain && Prefs.ramadanOn(ctx))
+                scheduleRamadanInterval(ctx);
+        } else if (Prefs.ramadanOn(ctx)) {
             long ramadanWhen = Ramadan.nextPopupMillis(ctx);
             if (ramadanWhen > 0) {
                 setAlarm(ctx, ramadanWhen, pending(ctx, 1006, TYPE_RAMADAN,
-                        Lang.s("العد التنازلي لرمضان"), Ramadan.popupBody(ctx), "ramadan"));
+                        Lang.s("العد التنازلي لرمضان"), Ramadan.popupBody(ctx), "ramadan",
+                        0, null, null, null, Prefs.popupDurationSecType(ctx, "ramadan")));
             }
         }
         // Prayer reminders: today + tomorrow
@@ -170,7 +201,7 @@ public final class Scheduler {
                 Calendar when = Prayer.timeOn(ctx, city, date, idx);
                 String timeStr = Prayer.format(Prayer.times(ctx, city, date)[idx]);
                 if (Prefs.prayerPreOn(ctx)) {
-                    long pre = when.getTimeInMillis() - 10L * 60 * 1000;
+                    long pre = when.getTimeInMillis() - Prefs.prayerPreMin(ctx) * 60L * 1000;
                     if (pre > System.currentTimeMillis()) {
                         String[] pd = prayerDuaForToday();
                         // v1.10.16: spoken "prayer is near" (own option).
@@ -178,9 +209,10 @@ public final class Scheduler {
                                 ? prayerApproachPhrase(ctx, idx) : null;
                         setAlarm(ctx, pre, pending(ctx, preCode, TYPE_PRAYER_PRE,
                                 Lang.s("اقترب وقت صلاة ") + Lang.s(Prayer.NAMES[idx]),
-                                Lang.s("صلاة ") + Lang.s(Prayer.NAMES[idx]) + Lang.s(" بعد 10 دقائق - ") + timeStr + " - " + city.label()
+                                Lang.s("صلاة ") + Lang.s(Prayer.NAMES[idx]) + Lang.s(" بعد ") + Prefs.prayerPreMin(ctx) + Lang.s(" دقائق - ") + timeStr + " - " + city.label()
                                         + "\n" + pd[0], "prayer", 0, null, voice,
-                                voice != null ? "prayer_pre_voice" : null));
+                                voice != null ? "prayer_pre_voice" : null,
+                                Prefs.popupDurationSecType(ctx, "prayer")));
                     }
                 }
                 if (when.getTimeInMillis() > System.currentTimeMillis()) {
@@ -192,7 +224,8 @@ public final class Scheduler {
                             Lang.s("حان وقت صلاة ") + Lang.s(Prayer.NAMES[idx]),
                             Lang.s("صلاة ") + Lang.s(Prayer.NAMES[idx]) + " - " + timeStr + " - " + city.label()
                                     + "\n" + pd[0], "after_prayer", 0, null, null,
-                            Prefs.adhanAudioOn(ctx) ? "adhan" : null));
+                            Prefs.adhanAudioOn(ctx) ? "adhan" : null,
+                            Prefs.popupDurationSecType(ctx, "prayer")));
                 }
             }
         }
@@ -236,58 +269,90 @@ public final class Scheduler {
         }
     }
 
-    /** Restart the interval cadence from now (used when mode/interval changes). */
+    /** Restart every type chain staggered (mode change). */
     public static void resetDuaInterval(Context ctx) {
-        Prefs.setDuaIntervalNext(ctx,
-                System.currentTimeMillis() + Prefs.duaIntervalMin(ctx) * 60L * 1000);
+        long now = System.currentTimeMillis();
+        Prefs.setPopupNext(ctx, "dua", now + 10L * 60 * 1000);
+        Prefs.setPopupNext(ctx, "hisn", now + 20L * 60 * 1000);
+        Prefs.setPopupNext(ctx, "verse", now + 30L * 60 * 1000);
+        Prefs.setPopupNext(ctx, "ramadan", now + 40L * 60 * 1000);
+    }
+    /** Restart one type from its own interval (Settings change). */
+    public static void resetPopupType(Context ctx, String key) {
+        Prefs.setPopupNext(ctx, key,
+                System.currentTimeMillis() + Prefs.popupIntervalMin(ctx, key) * 60L * 1000);
     }
 
     /**
-     * Interval duas/adhkar reminders. The next due time is persisted so
-     * scheduleAll() calls (app start, prayer alarms, boot, settings edits)
-     * do not keep pushing the reminder back or stack duplicates.
+     * Per-type interval popups (Ali v1.10.40): Ramadan
+     * countdown with virtue and duas, selected life verses,
+     * varied duas and Hisn al-Muslim with sound each have
+     * their own saved on/off, appearance interval and
+     * display duration in Settings. Defaults are equal —
+     * every type every 40 minutes, staggered 10 minutes
+     * apart — so the rotation is balanced and no type
+     * dominates; the user may change any one alone.
+     * Prayer reminders keep their own prayer times with
+     * the adhan / approach voice and their own duration.
+     * Next-due times are persisted so scheduleAll() calls
+     * do not push reminders back or stack duplicates.
      */
     private static void scheduleDuaInterval(Context ctx) {
-        long intervalMs = Prefs.duaIntervalMin(ctx) * 60L * 1000;
+        schedulePopupType(ctx, "dua", 1005, Prefs.duaVariedOn(ctx), 10);
+        schedulePopupType(ctx, "hisn", 1007, Prefs.hisnPopupOn(ctx), 20);
+        schedulePopupType(ctx, "verse", 1008, Prefs.verseDuaPopupOn(ctx), 30);
+        if (Prefs.ramadanFreqMode(ctx) == 2)
+            schedulePopupType(ctx, "ramadan", 1006, true, 40);
+        else
+            cancel(ctx, 1006);
+    }
+
+    private static void schedulePopupType(Context ctx, String key, int code,
+                                          boolean on, int staggerMin) {
+        cancel(ctx, code);
+        if (!on) return;
+        long intervalMs = Prefs.popupIntervalMin(ctx, key) * 60L * 1000;
         long now = System.currentTimeMillis();
-        long next = Prefs.duaIntervalNext(ctx);
+        long next = Prefs.popupNext(ctx, key);
         if (next <= 0) {
-            next = now + intervalMs;
+            next = now + staggerMin * 60L * 1000;
         } else if (next <= now) {
-            // Just fired (advance one cadence) or long missed while off (restart).
             next = (now - next > intervalMs) ? now + intervalMs : next + intervalMs;
             while (next <= now) next += intervalMs;
         }
-        Prefs.setDuaIntervalNext(ctx, next);
-        // v1.10.13 (Ali): rotate three content types in turn —
-        // diverse duas, Hisn al-Muslim adhkar, and scattered verses
-        // about life matters — advancing within each pool so nothing
-        // repeats nearby. (Before, Hisn action overrode every slot.)
-        long slot = next / intervalMs;
-        long cycle = slot / 3;
-        int type = (int) (slot % 3);
+        Prefs.setPopupNext(ctx, key, next);
+        long cycle = next / intervalMs;
         String title = Lang.s("دعاء وذكر");
         String action = "quranic";
-        String[] d;
-        if (type == 1 && Prefs.hisnPopupOn(ctx)) {
-            // Receiver fetches the next Hisn item in book order.
-            d = duaForToday();
+        String body;
+        if ("hisn".equals(key)) {
+            // Receiver fetches the next Hisn item in book
+            // order, with its sound (popup audio option).
+            String[] d = duaForToday();
             action = "hisn";
             title = Lang.s("حصن المسلم");
-        } else if (type == 2 && Prefs.verseDuaPopupOn(ctx)) {
+            body = d[0] + "\n" + Lang.s(d[1]);
+        } else if ("verse".equals(key)) {
             String[][] pool = new String[Data.VERSE_DUAS.length + Data.VERSES.length][];
             System.arraycopy(Data.VERSE_DUAS, 0, pool, 0, Data.VERSE_DUAS.length);
             System.arraycopy(Data.VERSES, 0, pool, Data.VERSE_DUAS.length, Data.VERSES.length);
-            d = pool[(int) (cycle % pool.length)];
-            title = Lang.s("آية من القرآن");
+            String[] d = pool[(int) (cycle % pool.length)];
+            title = Lang.s("آيات مختارة - تفاؤل وخير");
+            body = d[0] + "\n" + Lang.s(d[1]);
+        } else if ("ramadan".equals(key)) {
+            action = "ramadan";
+            title = Lang.s("العد التنازلي لرمضان");
+            body = Ramadan.popupBody(ctx, cycle);
         } else {
             String[][] pool = new String[Data.DUAS.length + Data.PRAYER_DUAS.length][];
             System.arraycopy(Data.DUAS, 0, pool, 0, Data.DUAS.length);
             System.arraycopy(Data.PRAYER_DUAS, 0, pool, Data.DUAS.length, Data.PRAYER_DUAS.length);
-            d = pool[(int) (cycle % pool.length)];
+            String[] d = pool[(int) (cycle % pool.length)];
+            body = d[0] + "\n" + Lang.s(d[1]);
         }
-        setAlarm(ctx, next, pending(ctx, 1005, TYPE_DUA_INTERVAL,
-                title, d[0] + "\n" + Lang.s(d[1]), action));
+        setAlarm(ctx, next, pending(ctx, code, TYPE_DUA_INTERVAL,
+                title, body, action, 0, null, null, null,
+                Prefs.popupDurationSecType(ctx, key)));
     }
 
     /** Restart the Ramadan interval cadence from now (mode/interval change). */
@@ -302,7 +367,7 @@ public final class Scheduler {
      * dua/encouragement rotates by time slot.
      */
     private static void scheduleRamadanInterval(Context ctx) {
-        long intervalMs = Prefs.ramadanIntervalMin(ctx) * 60L * 1000;
+        long intervalMs = Prefs.popupIntervalMin(ctx, "ramadan") * 60L * 1000;
         long now = System.currentTimeMillis();
         long next = Prefs.ramadanIntervalNext(ctx);
         if (next <= 0) {
@@ -314,7 +379,8 @@ public final class Scheduler {
         Prefs.setRamadanIntervalNext(ctx, next);
         long slot = next / intervalMs;
         setAlarm(ctx, next, pending(ctx, 1006, TYPE_RAMADAN,
-                Lang.s("العد التنازلي لرمضان"), Ramadan.popupBody(ctx, slot), "ramadan"));
+                Lang.s("العد التنازلي لرمضان"), Ramadan.popupBody(ctx, slot), "ramadan",
+                0, null, null, null, Prefs.popupDurationSecType(ctx, "ramadan")));
     }
 
     public static void snooze(Context ctx, String title, String body, int minutes) {

@@ -98,3 +98,28 @@ first when timings exist for the chosen reciter, riwayah and
 style. Nothing is rehosted; all rights belong to MP3Quran and
 the reciters. Attribution is in the app's Sources screen in
 Arabic, English and French.
+
+## King Fahd Complex Qur'an text and font (v1.10.35)
+
+The displayed Qur'an text (the plain column of
+`app/src/main/assets/quran/NNN.tsv`, ayah end markers removed) and
+the Qur'an font (`app/src/main/assets/fonts/KFGQPC-Hafs-v30.ttf`)
+come from the King Fahd Complex for the Printing of the Holy
+Qur'an (Madinah, Saudi Arabia), Hafs Unicode package version 3.0,
+published for developers on its official developer platform:
+https://qurancomplex.gov.sa/quran-developer-platform
+Package: https://qurancomplex.gov.sa/files/quran-data-hafs-3.0.zip
+SHA-256 (as published on the platform and verified locally):
+6d4b6b2b6a290bda1d8e3179bc6aab7d49f6faedd3f2d31f7d589d5e6e99f8f4
+The platform states its purpose is to publish sound, checked,
+ready-to-use Qur'an text matching the Madinah Mushaf for
+developers. The text is shown letter for letter as published;
+tajweed colours are marks drawn over it (see below) and never
+change the text. All rights belong to the Complex.
+
+The Complex's developer platform offers no machine-readable
+tajweed colour-span dataset (its tajweed item is the book
+«التجويد الميسر» in Word form), so the colour marks alone come
+from Quran.com's `uthmani_tajweed` markup, mapped onto the
+Complex's text by alignment in `Tajweed.java`; the markup's own
+spelling is never displayed.

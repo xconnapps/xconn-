@@ -18,6 +18,9 @@ import android.widget.FrameLayout;
 
 /** Faint news-ticker bar at the very top above other apps (SYSTEM_ALERT_WINDOW). */
 public class OverlayService extends Service {
+    /** True while an adhan/prayer strip is showing: opening
+     *  the app must not stop the adhan (v1.10.38). */
+    public static volatile boolean prayerShowing = false;
     private WindowManager wm;
     private View root;
     private final Handler handler = new Handler(android.os.Looper.getMainLooper());
@@ -38,8 +41,15 @@ public class OverlayService extends Service {
         if (intent != null && intent.getBooleanExtra("foreground", false)) {
             startForegroundNow(intent);
         }
-        // v1.10.27 (Ali): never over the open app.
-        if (MainActivity.appForeground) { stopSelf(); return START_NOT_STICKY; }
+        // v1.10.38 (Ali, clarified): the strip appears on the
+        // receiver home and its sections outside the app and
+        // over channels; inside the app it stops while the
+        // Qur'an plays and reading. Settings test (force_show)
+        // always shows so he can verify it.
+        if (MainActivity.popupSuppressed()
+                && !(intent != null && intent.getBooleanExtra("force_show", false))) {
+            stopSelf(); return START_NOT_STICKY;
+        }
         Lang.code(this);
         String title = intent != null ? intent.getStringExtra("title") : null;
         final String body = intent != null ? intent.getStringExtra("body") : null;
@@ -49,6 +59,8 @@ public class OverlayService extends Service {
         final String audioUrl = intent != null ? intent.getStringExtra("audio_url") : null;
         final String ttsText = intent != null ? intent.getStringExtra("tts_text") : null;
         final String soundKind = intent != null ? intent.getStringExtra("sound_kind") : null;
+        final int durationSec = intent != null ? intent.getIntExtra("duration_sec", 0) : 0;
+        prayerShowing = soundKind != null;
         final String fTitle = title == null ? Lang.s("xconn نور القرآن") : title;
         final String fBody = body == null ? "" : body;
         remove(false);
@@ -115,8 +127,25 @@ public class OverlayService extends Service {
             handler.postDelayed(new Runnable() {
                 @Override public void run() { stopSelf(); }
             }, sounding ? ("adhan".equals(soundKind) ? 200000L : 600000L)
-                    : Prefs.popupDurationSec(this) * 1000L);
+                    : (durationSec > 0 ? durationSec
+                            : Prefs.popupDurationSec(this)) * 1000L);
         } catch (Throwable e) {
+            // v1.10.38 (Ali: the popup no longer appears): if
+            // adding the strip itself fails (permission revoked
+            // or firmware refusal), never vanish silently —
+            // play the sound and show the system heads-up
+            // banner instead, still launching no activity, so
+            // receiver channels never go black.
+            try { CrashLog.record(this, "فتح النافذة المنبثقة", e); }
+            catch (Throwable ignored) {}
+            try {
+                if (soundKind != null) PopupAudio.playPrayer(this, soundKind, ttsText);
+                else PopupAudio.play(this, audioUrl, ttsText);
+            } catch (Throwable ignored) {}
+            try {
+                ReminderReceiver.notifyHeadsUp(this, type, fTitle, fBody,
+                        action, openItem, soundKind);
+            } catch (Throwable ignored) {}
             stopSelf();
         }
         return START_NOT_STICKY;
@@ -171,5 +200,9 @@ public class OverlayService extends Service {
             try { stopForeground(true); } catch (Throwable ignored) {}
         }
     }
-    @Override public void onDestroy() { remove(true); super.onDestroy(); }
+    @Override public void onDestroy() {
+        prayerShowing = false;
+        remove(true);
+        super.onDestroy();
+    }
 }

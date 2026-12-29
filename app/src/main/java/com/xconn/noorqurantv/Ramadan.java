@@ -35,6 +35,17 @@ public final class Ramadan {
             {"من الآن: عوّد نفسك على قيام الليل وقراءة ورد يومي من القرآن لتستقبل رمضان بقوة.", "تشجيع"},
     };
 
+    // Virtues of Ramadan, rotated in the popup with the
+    // countdown and a Ramadan dua (Ali v1.10.40).
+    public static final String[] VIRTUES = {
+            "فضل رمضان: من صام رمضان إيمانًا واحتسابًا غُفر له ما تقدّم من ذنبه - متفق عليه",
+            "فضل رمضان: إذا جاء رمضان فُتحت أبواب الجنة وغُلّقت أبواب النار وصُفّدت الشياطين - متفق عليه",
+            "فضل رمضان: شَهْرُ رَمَضَانَ الَّذِي أُنزِلَ فِيهِ الْقُرْآنُ هُدًى لِّلنَّاسِ - البقرة 185",
+            "فضل رمضان: لَيْلَةُ الْقَدْرِ خَيْرٌ مِّنْ أَلْفِ شَهْرٍ - القدر 3",
+            "فضل رمضان: الصيام جُنّة، وللصائم فرحتان: فرحة عند فطره وفرحة عند لقاء ربه - متفق عليه بمعناه",
+            "فضل رمضان: من قام رمضان إيمانًا واحتسابًا غُفر له ما تقدّم من ذنبه - متفق عليه",
+    };
+
     public static final class Info {
         public Calendar start; public int hijriYear; public boolean inRamadan;
         public long millisToStart() { return start.getTimeInMillis() - System.currentTimeMillis(); }
@@ -163,6 +174,7 @@ public final class Ramadan {
         else if (inf.daysToStart() <= 7) head = Lang.s("اقترب رمضان جدًا: بقي ") + inf.daysToStart()
                 + Lang.s(" أيام - استعدّوا بالتوبة والصدقة وصلة الأرحام");
         else head = Lang.s("العد التنازلي لرمضان: بقي ") + inf.daysToStart() + Lang.s(" يومًا - ") + dateLabel(inf);
-        return head + "\n" + Lang.s(dua[0]);
+        String virtue = VIRTUES[(int) Math.abs((slot + 3) % VIRTUES.length)];
+        return head + "\n" + Lang.s(virtue) + "\n" + Lang.s(dua[0]);
     }
 }

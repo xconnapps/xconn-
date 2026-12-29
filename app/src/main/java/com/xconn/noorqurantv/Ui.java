@@ -103,6 +103,20 @@ public final class Ui {
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(c, widthDp), dp(c, widthDp * 7 / 15)));
         return iv;
     }
+    /** Player control button (v1.10.35, Ali: pause / next-surah
+     *  turned black and vanished when selected): an ornate
+     *  framework-drawn rectangle like the top-nav tabs — dark
+     *  gold-framed idle, bright gold with near-black text when
+     *  focused/pressed — so selection is lit and readable and the
+     *  box can never disappear. OrnateButton adds only its frame. */
+    public static Button playerButton(Context c, String s, float sp) {
+        Button b = button(c, s, sp);
+        if (b instanceof OrnateButton) ((OrnateButton) b).setNavPlaque(true);
+        b.setBackgroundResource(R.drawable.player_btn_bg);
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        return b;
+    }
     /** Gold text when unfocused, near-black on gold fill when focused. */
     public static void accent(Button b) {
         if (b instanceof OrnateButton) ((OrnateButton) b).setAccentText(true);

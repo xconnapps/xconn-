@@ -2,12 +2,15 @@ package com.xconn.noorqurantv;
 
 import android.content.Context;
 import android.media.AudioManager;
+import android.media.MediaDataSource;
 import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.PowerManager;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
@@ -157,6 +160,9 @@ public final class Player {
     public static void play(final Context ctx, Api.Recitation r,
                             int surahNumber, int startMs) {
         try {
+            // v1.10.38 (Ali): popup sound never competes with
+            // the recitation; the adhan alone stays as it is.
+            PopupAudio.stopNonPrayer();
             final Context a = app(ctx);
             genericTitle = null; genericUrl = null; genericOnComplete = null;
             recitation = r; surah = surahNumber;
@@ -259,7 +265,15 @@ public final class Player {
                     // translation...) is a different recording:
                     // never swap its audio, same guard as the
                     // exact-file recording.
-                    if (downloadFirst && fallbackRecitation != null
+                    // v1.10.35 (Ali: audio start is heavy): when
+                    // the exact-timed MP3Quran file is already
+                    // first, do not fetch/parse the whole
+                    // MP3Quran catalogue before downloading —
+                    // that delayed every start for nothing.
+                    boolean exactFirst = !urls.isEmpty() && urls.get(0)
+                            .contains("cdn.mp3quran.net/audio/");
+                    if (downloadFirst && !exactFirst
+                            && fallbackRecitation != null
                             && !(fallbackRecitation.assabileMoshaf != null
                             && !fallbackRecitation.assabileMoshaf.isEmpty()
                             && fallbackRecitation.assabileNote != null
@@ -290,14 +304,8 @@ public final class Player {
                             if (gen != generation) return;
                             String url = urls.get(i);
                             try {
-                                File f = download(a, url, gen);
+                                if (playDownloaded(a, url, gen)) return;
                                 if (gen != generation) return;
-                                if (f != null && f.length() > 0) {
-                                    diag(a, "attempt download#" + (i + 1)
-                                            + " ok bytes=" + f.length()
-                                            + " " + hostPath(url));
-                                    if (playLocal(a, f, gen, url)) return;
-                                }
                             } catch (Throwable e) {
                                 diag(a, "attempt download#" + (i + 1)
                                         + " FAIL " + e.getClass().getSimpleName()
@@ -321,14 +329,8 @@ public final class Player {
                                 String url = mp3.get(i);
                                 if (urls.contains(url)) continue;
                                 try {
-                                    File f = download(a, url, gen);
+                                    if (playDownloaded(a, url, gen)) return;
                                     if (gen != generation) return;
-                                    if (f != null && f.length() > 0) {
-                                        diag(a, "attempt mp3quran-download#"
-                                                + (i + 1) + " ok bytes="
-                                                + f.length() + " " + hostPath(url));
-                                        if (playLocal(a, f, gen, url)) return;
-                                    }
                                 } catch (Throwable e) {
                                     diag(a, "attempt mp3quran-download#"
                                             + (i + 1) + " FAIL "
@@ -380,24 +382,135 @@ public final class Player {
         }
     }
 
-    /** Download through the app's own connection; null on failure. */
-    private static File download(Context a, String url, int gen)
-            throws Exception {
+    /** One in-flight download (v1.10.35 progressive start). */
+    private static final class DownloadTask {
+        final String url; final int gen;
+        File part, out;
+        volatile long got = 0, total = -1;
+        volatile boolean done = false, failed = false;
+        DownloadTask(String url, int gen) { this.url = url; this.gen = gen; }
+    }
+
+    /** Start downloading through the app's own connection on its
+     *  own thread; a cached file is an already-done task. */
+    private static DownloadTask startDownload(final Context a,
+                                              final String url,
+                                              final int gen) {
+        final DownloadTask task = new DownloadTask(url, gen);
         File dir = new File(a.getCacheDir(), "audio");
         if (!dir.exists()) dir.mkdirs();
-        File out = new File(dir, cacheName(url));
-        if (out.exists() && out.length() > 0) {
-            diag(a, "cache hit bytes=" + out.length());
-            return out;
+        task.out = new File(dir, cacheName(url));
+        task.part = new File(dir, cacheName(url) + ".part");
+        if (task.out.exists() && task.out.length() > 0) {
+            task.got = task.total = task.out.length();
+            task.done = true;
+            diag(a, "cache hit bytes=" + task.out.length());
+            return task;
         }
-        File part = new File(dir, cacheName(url) + ".part");
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() {
+                try { runDownload(a, task); }
+                catch (Throwable e) {
+                    task.failed = true;
+                    diag(a, "download FAIL " + e.getClass().getSimpleName()
+                            + ": " + e.getMessage() + " " + hostPath(url));
+                }
+            }
+        }, "audio-download");
+        t.setDaemon(true);
+        t.start();
+        return task;
+    }
+
+    /** v1.10.35 (Ali: audio start is heavy — why?): the whole
+     *  file used to download before a sound played, so a long
+     *  surah (tens of MB) sat silent for its full download.
+     *  Now playback starts after the first ~384KB (seconds of
+     *  audio) through a MediaDataSource over the growing file
+     *  while the download continues in the background; the
+     *  native player still never touches the network. Older
+     *  Android (<23, no MediaDataSource) and any progressive
+     *  failure fall back to the old download-then-local path. */
+    private static boolean playDownloaded(final Context a, String url,
+                                          final int gen) throws Exception {
+        DownloadTask task = startDownload(a, url, gen);
+        long threshold = 384L * 1024L;
+        while (gen == generation && !task.done && !task.failed
+                && task.got < threshold) {
+            try { Thread.sleep(40); } catch (InterruptedException e) { break; }
+        }
+        if (gen != generation) return false;
+        if (task.done) {
+            diag(a, "attempt download ok bytes=" + task.out.length()
+                    + " " + hostPath(url));
+            return playLocal(a, task.out, gen, url);
+        }
+        if (task.failed) throw new Exception("download failed");
+        if (Build.VERSION.SDK_INT >= 23 && task.total > 0) {
+            diag(a, "attempt progressive start got=" + task.got
+                    + "/" + task.total + " " + hostPath(url));
+            if (playSource(a, task.part.getAbsolutePath(), gen,
+                    "progressive got=" + task.got + "/" + task.total
+                            + " src=" + hostPath(url), url,
+                    new GrowingDataSource(task), task.out.getAbsolutePath()))
+                return true;
+            if (gen != generation) return false;
+            diag(a, "progressive failed; waiting for full download");
+        }
+        while (gen == generation && !task.done && !task.failed) {
+            try { Thread.sleep(80); } catch (InterruptedException e) { break; }
+        }
+        if (gen != generation) return false;
+        if (task.failed || !task.done) throw new Exception("download failed");
+        return playLocal(a, task.out, gen, url);
+    }
+
+    /** MediaDataSource over a still-downloading file: reads wait
+     *  for the download to reach them instead of hitting EOF. */
+    private static final class GrowingDataSource extends MediaDataSource {
+        private final DownloadTask task;
+        private RandomAccessFile raf;
+        GrowingDataSource(DownloadTask task) { this.task = task; }
+        @Override public synchronized int readAt(long position,
+                byte[] buffer, int offset, int size) throws IOException {
+            if (task.total > 0 && position >= task.total) return -1;
+            long deadline = System.currentTimeMillis() + 60000;
+            while (position >= task.got && !task.done && !task.failed
+                    && task.gen == generation
+                    && System.currentTimeMillis() < deadline) {
+                try { Thread.sleep(40); }
+                catch (InterruptedException e) { break; }
+            }
+            if (position >= task.got) return -1;
+            if (raf == null) raf = new RandomAccessFile(task.part, "r");
+            raf.seek(position);
+            int want = (int) Math.min(size, task.got - position);
+            int n = raf.read(buffer, offset, want);
+            return n <= 0 ? -1 : n;
+        }
+        @Override public long getSize() {
+            return task.total > 0 ? task.total : task.got;
+        }
+        @Override public synchronized void close() {
+            try { if (raf != null) raf.close(); } catch (Throwable ignored) {}
+            raf = null;
+        }
+    }
+
+    /** Download through the app's own connection into the cache. */
+    private static void runDownload(Context a, DownloadTask task)
+            throws Exception {
+        String url = task.url;
+        int gen = task.gen;
+        File out = task.out;
+        File part = task.part;
         String current = url;
         HttpURLConnection c = null;
         for (int hop = 0; hop < 6; hop++) {
             c = (HttpURLConnection) new URL(current).openConnection();
             c.setInstanceFollowRedirects(false);
-            c.setConnectTimeout(20000);
-            c.setReadTimeout(30000);
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(20000);
             c.setRequestProperty("User-Agent",
                     "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36 "
                             + "(KHTML, like Gecko) Chrome/120 Mobile Safari/537.36");
@@ -421,9 +534,10 @@ public final class Player {
         }
         if (c == null) throw new Exception("no connection");
         long total = c.getContentLengthLong();
+        task.total = total;
         InputStream in = c.getInputStream();
         FileOutputStream fos = new FileOutputStream(part);
-        byte[] buf = new byte[65536];
+        byte[] buf = new byte[131072];
         long got = 0;
         int n;
         long lastNotify = 0;
@@ -433,14 +547,16 @@ public final class Player {
                     try { fos.close(); } catch (Throwable ignored) {}
                     try { in.close(); } catch (Throwable ignored) {}
                     c.disconnect();
-                    return null;
+                    task.failed = true;
+                    return;
                 }
                 fos.write(buf, 0, n);
                 got += n;
+                task.got = got;
                 if (total > 0) {
                     int pct = (int) (got * 100 / total);
                     long now = System.currentTimeMillis();
-                    if (pct != downloadPct && now - lastNotify > 400) {
+                    if (pct != downloadPct && now - lastNotify > 1000) {
                         downloadPct = pct;
                         lastNotify = now;
                         notifyState();
@@ -463,7 +579,9 @@ public final class Player {
             while ((n = fis.read(buf)) > 0) o2.write(buf, 0, n);
             fis.close(); o2.close(); part.delete();
         }
-        return out;
+        task.got = got;
+        if (task.total <= 0) task.total = got;
+        task.done = true;
     }
 
     private static boolean playLocal(final Context a, File f,
@@ -485,6 +603,13 @@ public final class Player {
     private static boolean playSource(final Context a, final String source,
                                       final int gen, final String label,
                                       final String srcUrl) {
+        return playSource(a, source, gen, label, srcUrl, null, null);
+    }
+    private static boolean playSource(final Context a, final String source,
+                                      final int gen, final String label,
+                                      final String srcUrl,
+                                      final MediaDataSource dataSource,
+                                      final String localPath) {
         final Object lock = new Object();
         final boolean[] done = new boolean[1];
         final boolean[] ok = new boolean[1];
@@ -513,8 +638,9 @@ public final class Player {
                         }
                         player.start();
                         currentSourceUrl = srcUrl == null ? "" : srcUrl;
-                        currentLocalPath = source != null
-                                && !source.startsWith("http") ? source : "";
+                        currentLocalPath = localPath != null ? localPath
+                                : (source != null
+                                && !source.startsWith("http") ? source : "");
                         lastError = "";
                         diag(a, "attempt " + label + " PREPARED+STARTED"
                                 + " dur=" + player.getDuration()
@@ -578,7 +704,9 @@ public final class Player {
                     return false;
                 }
             });
-            p.setDataSource(source);
+            if (dataSource != null && Build.VERSION.SDK_INT >= 23)
+                p.setDataSource(dataSource);
+            else p.setDataSource(source);
             p.prepareAsync();
             synchronized (lock) {
                 long deadline = System.currentTimeMillis() + 20000;
@@ -658,7 +786,10 @@ public final class Player {
         }
         try {
             if (mp.isPlaying()) mp.pause();
-            else { requestFocus(appCtx); mp.start(); }
+            else {
+                if (recitation != null) PopupAudio.stopNonPrayer();
+                requestFocus(appCtx); mp.start();
+            }
         } catch (Throwable t) { fail(appCtx, "تبديل التشغيل/الإيقاف", t, ""); return; }
         notifyState();
     }

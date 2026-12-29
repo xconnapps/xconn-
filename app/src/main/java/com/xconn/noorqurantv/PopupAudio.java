@@ -191,6 +191,17 @@ public final class PopupAudio {
 
     public static synchronized void stop() { try { stopLocked(); } catch (Throwable ignored) {} }
 
+    /** v1.10.38 (Ali: popup sound stops while the Qur'an is
+     *  playing in the app): starting/resuming a recitation
+     *  silences any popup sound already sounding, so it never
+     *  competes with the recitation. The adhan / prayer voice
+     *  alone stays as it is (it pauses and resumes the
+     *  recitation itself). play() above already refuses to
+     *  start while a recitation plays or prepares. */
+    public static synchronized void stopNonPrayer() {
+        try { if (!prayerMode) stopLocked(); } catch (Throwable ignored) {}
+    }
+
     private static void stopLocked() {
         generation++;
         if (mp != null) {

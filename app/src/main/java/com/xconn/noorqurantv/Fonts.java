@@ -39,6 +39,11 @@ public final class Fonts {
     }
 
     public static synchronized Typeface quran(Context c) {
+        // v1.10.35 (Ali: rely on a Saudi specialist centre):
+        // Qur'an text and its font are now the King Fahd
+        // Complex (KFGQPC) Hafs v3.0 release, so the text is
+        // rendered with the very font it was published with.
+        if (quran == null) quran = load(c, "fonts/KFGQPC-Hafs-v30.ttf");
         if (quran == null) quran = load(c, "fonts/AmiriQuran-Regular.ttf");
         return quran != null ? quran : regular(c);
     }
@@ -58,8 +63,9 @@ public final class Fonts {
         if (t == null) return;
         t.setTypeface(quran(t.getContext()));
         t.setIncludeFontPadding(false);
-        // Amiri Quran line box is ~2.45em; 0.78 keeps diacritics clear
-        // without the huge gaps the raw metrics would produce.
-        t.setLineSpacing(0, 0.78f);
+        // KFGQPC Hafs line box is ~1.76em (ascent 2400, descent
+        // -1200 of 2048 upem); 0.95 keeps diacritics clear
+        // without huge gaps.
+        t.setLineSpacing(0, 0.95f);
     }
 }

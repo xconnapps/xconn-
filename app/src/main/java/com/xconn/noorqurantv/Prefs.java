@@ -102,7 +102,7 @@ public final class Prefs {
         int m = tickerSpeedMode(c);
         return m == 0 ? 42 : m == 2 ? 115 : 72;
     }
-    public static boolean ramadanOn(Context c) { return ramadanFreqMode(c) != 3; }
+    public static boolean ramadanOn(Context c) { return ramadanFreqMode(c) != 3 && sp(c).getBoolean("ramadan_popup_on", true); }
     // Ramadan popup frequency: 0 auto (smart), 1 daily at set time, 2
     // interval, 3 off. v1.10.13 (Ali): default interval every 10
     // minutes; a saved user choice (or legacy off) is preserved.
@@ -132,6 +132,30 @@ public final class Prefs {
     }
     // Hisn al-Muslim rotating popup content (enabled by default).
     public static boolean hisnPopupOn(Context c) { return sp(c).getBoolean("hisn_popup_on", true); }
+    // v1.10.40 (Ali): every popup type controlled on its own
+    // in Settings — on/off, appearance interval and display
+    // duration, each saved separately. Defaults keep the
+    // equal rotation: each type every 40 minutes, staggered
+    // 10 minutes apart, 20 seconds on screen.
+    public static boolean duaVariedOn(Context c) { return sp(c).getBoolean("dua_varied_on", true); }
+    public static int popupIntervalMin(Context c, String key) {
+        int v = sp(c).getInt("popup_interval_" + key, 40);
+        return (v == 10 || v == 15 || v == 30 || v == 40 || v == 60 || v == 120) ? v : 40;
+    }
+    public static int popupDurationSecType(Context c, String key) {
+        int v = sp(c).getInt("popup_duration_" + key, 0);
+        return (v == 10 || v == 20 || v == 30 || v == 60) ? v : popupDurationSec(c);
+    }
+    public static long popupNext(Context c, String key) {
+        return sp(c).getLong("popup_next_" + key, 0);
+    }
+    public static void setPopupNext(Context c, String key, long when) {
+        sp(c).edit().putLong("popup_next_" + key, when).apply();
+    }
+    public static int prayerPreMin(Context c) {
+        int v = sp(c).getInt("prayer_pre_min", 10);
+        return (v == 5 || v == 10 || v == 15 || v == 30) ? v : 10;
+    }
     public static int hisnChapter(Context c) {
         int v = sp(c).getInt("hisn_chapter", 1);
         return (v >= 1 && v <= 132) ? v : 1;
@@ -155,7 +179,6 @@ public final class Prefs {
     public static boolean miniPlayerOn(Context c) { return sp(c).getBoolean("mini_player_on", true); }
     // v1.10.12 (Ali): dim while reading/playing + fullscreen
     // ayah tracking, both saved choices, default off.
-    public static boolean readingDimOn(Context c) { return sp(c).getBoolean("reading_dim_on", false); }
     public static boolean playerFullscreenOn(Context c) { return sp(c).getBoolean("player_fullscreen_on", false); }
     // v1.10.25 test (Ali): voice-recognition tracking, an extra option
     // beside timing tracking; default off, mic permission asked only

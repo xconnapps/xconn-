@@ -1078,11 +1078,77 @@ public final class Api {
                 }
             }
             if (tokens.isEmpty()) return null;
+            // v1.10.35 (Ali: tajweed colours added an alif and
+            // changed the Qur'an text): the tajweed source's own
+            // spelling differs from the Uthmani text in 4210
+            // ayahs, so Word.text is now the Uthmani column's
+            // word, letter for letter; the markup token only
+            // supplies colours mapped onto it (Tajweed.appendPlain).
+            List<String> plainTokens = new ArrayList<>();
+            for (String tok : rows.get(a)[0].trim().split("\\s+")) {
+                if (tok.isEmpty()) continue;
+                if (isPauseMarkOnly(tok) && !plainTokens.isEmpty()) {
+                    plainTokens.set(plainTokens.size() - 1,
+                            plainTokens.get(plainTokens.size() - 1) + " " + tok);
+                } else if (!plainTokens.isEmpty()
+                        && isPauseMarkOnly(plainTokens.get(plainTokens.size() - 1))) {
+                    plainTokens.set(plainTokens.size() - 1,
+                            plainTokens.get(plainTokens.size() - 1) + " " + tok);
+                } else {
+                    plainTokens.add(tok);
+                }
+            }
+            // Joined forms (the two بعدما ayahs): merge plain
+            // tokens until counts match the timing segmentation,
+            // keeping the exact Uthmani letters and space.
+            while (plainTokens.size() > tokens.size()
+                    && plainTokens.size() > 1) {
+                int mergeAt = -1;
+                for (int j = 0; j + 1 < plainTokens.size()
+                        && j < tokens.size(); j++) {
+                    String joined = (plainTokens.get(j) + plainTokens.get(j + 1))
+                            .replace(" ", "");
+                    String want = stripTags(tokens.get(j)).replace(" ", "");
+                    if (joined.length() >= want.length() - 2
+                            && joined.length() <= want.length() + 2
+                            && !stripTags(tokens.get(j))
+                                    .equals(plainTokens.get(j))) {
+                        mergeAt = j; break;
+                    }
+                }
+                if (mergeAt < 0) mergeAt = 0;
+                plainTokens.set(mergeAt, plainTokens.get(mergeAt)
+                        + " " + plainTokens.get(mergeAt + 1));
+                plainTokens.remove(mergeAt + 1);
+            }
+            // KFGQPC writes لَّوۡمَا (15:7) as one token where
+            // the timing segmentation has two words: split the
+            // plain token at the first word's length, keeping
+            // every KFGQPC letter exactly.
+            while (plainTokens.size() < tokens.size()
+                    && plainTokens.size() > 0) {
+                int splitAt = -1, cut = 0;
+                for (int j = 0; j + 1 < tokens.size()
+                        && j < plainTokens.size(); j++) {
+                    int first = stripTags(tokens.get(j)).length();
+                    int both = first + stripTags(tokens.get(j + 1)).length();
+                    if (plainTokens.get(j).length() > first
+                            && Math.abs(plainTokens.get(j).length() - both) <= 2) {
+                        splitAt = j; cut = first; break;
+                    }
+                }
+                if (splitAt < 0) break;
+                String tok = plainTokens.get(splitAt);
+                cut = Math.max(1, Math.min(cut, tok.length() - 1));
+                plainTokens.set(splitAt, tok.substring(0, cut));
+                plainTokens.add(splitAt + 1, tok.substring(cut));
+            }
             for (int j = 0; j < tokens.size(); j++) {
                 Word w = new Word();
                 w.ayah = a + 1;
                 w.position = j + 1;
-                w.text = stripTags(tokens.get(j));
+                w.text = j < plainTokens.size()
+                        ? plainTokens.get(j) : stripTags(tokens.get(j));
                 w.tajweed = tokens.get(j);
                 if (w.text.isEmpty()) return null;
                 out.add(w);

@@ -96,6 +96,7 @@ public class MainActivity extends Activity {
     // word tracking state
     private TextView trackText, trackStatus, trackAyahLabel, audioStatus;
     private ScrollView trackScroll;
+    private FrameLayout playerPanelFrame;
     private String trackKey = "";
     private int trackSurah = 0;
     private List<Api.Word> trackWords;
@@ -104,11 +105,7 @@ public class MainActivity extends Activity {
     // every word change / every second during long playback.
     private java.util.Map<Integer, List<Api.Word>> trackWordsByAyah;
     private int lastMiniAyah = -1;
-    // v1.10.12 dim + fullscreen ayah tracking (Ali)
-    private boolean dimApplied = false;
-    private final Runnable redimRunnable = new Runnable() {
-        @Override public void run() { applyDim(); }
-    };
+    // v1.10.40 (Ali): dim option removed entirely.
     private FrameLayout playerFsOverlay;
     private TextView playerFsText, playerFsLabel, playerFsTrans;
     private LinearLayout playerFsControls;
@@ -205,8 +202,21 @@ public class MainActivity extends Activity {
     private long lastAutoUpdateAttemptMs = 0;
     private boolean activityResumed = false;
     /** v1.10.27 (Ali): true while the app itself is open in the
-     *  foreground; reminder popups must not appear over it then. */
+     *  foreground. v1.10.38 clarification: by "home" Ali means
+     *  the RECEIVER's home page and all its sections OUTSIDE
+     *  our app — the popup and its sound work there and over
+     *  channels, and stop inside the app while the Qur'an is
+     *  playing and reading, so they never affect recitation,
+     *  reading or tracking. The adhan alone stays as it is. */
     public static volatile boolean appForeground = false;
+    public static volatile String foregroundScreen = "home";
+    public static boolean popupSuppressed() {
+        // Inside the app: no popup strip/sound over it at all
+        // (playing, reading, player, or any app section);
+        // outside it — receiver home, its sections, channels —
+        // the popup appears and sounds as scheduled.
+        return appForeground;
+    }
     private boolean firstResumeDone = false;
     private boolean updateDownloading = false;
     private final AtomicBoolean updateDownloadCancelled = new AtomicBoolean(false);
@@ -408,10 +418,26 @@ public class MainActivity extends Activity {
         super.onResume();
         activityResumed = true;
         appForeground = true;
+        // v1.10.38 (Ali, clarified): the popup works on the
+        // receiver home and its sections outside the app;
+        // opening the app dismisses any strip/banner so it
+        // never affects playing/reading inside. Adhan stays.
+        if (popupSuppressed()) {
+            PopupAudio.stopNonPrayer();
+            try {
+                if (!OverlayService.prayerShowing)
+                    stopService(new Intent(this, OverlayService.class));
+            } catch (Throwable ignored) {}
+            try {
+                android.app.NotificationManager nm =
+                        (android.app.NotificationManager)
+                                getSystemService(NOTIFICATION_SERVICE);
+                if (nm != null) nm.cancel(8897);
+            } catch (Throwable ignored) {}
+        }
         try { if (ornamentView != null) ornamentView.setLifecyclePaused(false); }
         catch (Throwable ignored) {}
         try { if (liveWeb != null) liveWeb.onResume(); } catch (Throwable ignored) {}
-        applyDim();
         startClockTicker();
         if ("player".equals(currentScreen)) startTrackPolling();
         // Returning from system settings (e.g. display-over-apps):
@@ -447,13 +473,11 @@ public class MainActivity extends Activity {
         try { if (ornamentView != null) ornamentView.setLifecyclePaused(true); }
         catch (Throwable ignored) {}
         try { if (liveWeb != null) liveWeb.onPause(); } catch (Throwable ignored) {}
-        ui.removeCallbacks(redimRunnable);
         try {
             if (getWindow() != null) {
                 android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
                 lp.screenBrightness = -1f;
                 getWindow().setAttributes(lp);
-                dimApplied = false;
             }
         } catch (Throwable ignored) {}
         super.onPause();
@@ -746,6 +770,18 @@ public class MainActivity extends Activity {
         // Pause the animated ornament while scrolling (phone touch
         // and fast remote navigation on TV, v1.10.15) so frames go
         // to focus movement, resume after.
+        // v1.10.39 (Ali: the whole player page on ONE fixed
+        // page, never scroll down; the shape stays fixed on
+        // screen and only the ayat/tracking change): on the
+        // player screen the outer scroller cannot be dragged
+        // and shows no scrollbar; the panel is locked to the
+        // exact viewport height in screenPlayer().
+        scroll.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View v,
+                    android.view.MotionEvent e) {
+                return "player".equals(currentScreen);
+            }
+        });
         scroll.setOnScrollChangeListener(new View.OnScrollChangeListener() {
             @Override public void onScrollChange(View v, int x, int y, int ox, int oy) {
                 if (ornamentView != null) ornamentView.pauseForScroll();
@@ -898,38 +934,6 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {}
     }
 
-    private boolean dimEligible() {
-        return Prefs.readingDimOn(this)
-                && ("player".equals(currentScreen) || "reading".equals(currentScreen));
-    }
-    /** Dim via window brightness: the ayah stays readable. */
-    private void applyDim() {
-        try {
-            if (getWindow() == null) return;
-            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
-            if (dimEligible() && activityResumed) {
-                lp.screenBrightness = 0.12f;
-                dimApplied = true;
-            } else {
-                lp.screenBrightness = -1f; // system default
-                dimApplied = false;
-            }
-            getWindow().setAttributes(lp);
-        } catch (Throwable ignored) {}
-    }
-    /** Any key/touch wakes from dim; re-dims after 5s idle. */
-    private boolean wakeFromDim() {
-        if (!dimApplied) return false;
-        try {
-            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
-            lp.screenBrightness = -1f;
-            getWindow().setAttributes(lp);
-            dimApplied = false;
-            ui.removeCallbacks(redimRunnable);
-            ui.postDelayed(redimRunnable, 5000);
-        } catch (Throwable ignored) {}
-        return true;
-    }
     private void showPlayerFsControls() {
         try {
             if (playerFsOverlay == null || playerFsControls == null) return;
@@ -950,14 +954,18 @@ public class MainActivity extends Activity {
                     ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
             LinearLayout col = Ui.column(this);
             col.setGravity(Gravity.CENTER);
-            col.setPadding(Ui.dp(this, 28), Ui.dp(this, 18),
-                    Ui.dp(this, 28), Ui.dp(this, 18));
+            // v1.10.38 (Ali: restore the old design): back to
+            // the old fullscreen spacing; only the tiny legend
+            // at the bottom is his explicit addition.
+            col.setPadding(Ui.dp(this, 28), Ui.dp(this, 24),
+                    Ui.dp(this, 28), Ui.dp(this, 24));
             playerFsLabel = Ui.text(this, "", 15, Ui.GOLD, true);
             playerFsLabel.setGravity(Gravity.CENTER);
             col.addView(playerFsLabel);
             ScrollView fsScroll = new ScrollView(this);
             fsScroll.setFocusable(false);
-            playerFsText = Ui.text(this, "", phoneMode ? 30 : 42, Ui.TEXT, false);
+            playerFsText = Ui.text(this, "", phoneMode ? 30 : 42,
+                    Prefs.tajweedOn(this) ? Ui.TEXT : Color.WHITE, false);
             Fonts.applyQuran(playerFsText);
             playerFsText.setGravity(Gravity.CENTER);
             playerFsText.setLineSpacing(0, 1.6f);
@@ -971,6 +979,15 @@ public class MainActivity extends Activity {
             playerFsTrans.setVisibility(
                     Lang.translationId(this) > 0 ? View.VISIBLE : View.GONE);
             col.addView(playerFsTrans);
+            // v1.10.37 (Ali): colour + name only, very small,
+            // at the bottom inside the tracking area in
+            // fullscreen too; no explanation, ayah never
+            // overlapped; only while colouring is on.
+            if (Prefs.tajweedOn(this))
+                col.addView(tajweedLegendTiny(),
+                        new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.MATCH_PARENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT));
             ov.addView(col, new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.MATCH_PARENT));
@@ -980,14 +997,14 @@ public class MainActivity extends Activity {
             playerFsControls.setBackgroundColor(Color.argb(190, 4, 4, 4));
             playerFsControls.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
                     Ui.dp(this, 10), Ui.dp(this, 6));
-            Button prev = Ui.button(this, Lang.t(this, "prev_surah"), phoneMode ? 12 : 11);
+            Button prev = Ui.playerButton(this, Lang.t(this, "prev_surah"), phoneMode ? 12 : 11);
             prev.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     Player.savePosition(MainActivity.this);
                     Player.previous(MainActivity.this); showPlayerFsControls();
                 }
             });
-            playerFsPlayBtn = Ui.button(this,
+            playerFsPlayBtn = Ui.playerButton(this,
                     Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play"), 14);
             playerFsPlayBtn.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -995,41 +1012,44 @@ public class MainActivity extends Activity {
                     Player.toggle(); showPlayerFsControls();
                 }
             });
-            Button next = Ui.button(this, Lang.t(this, "next_surah"), phoneMode ? 12 : 11);
+            Button next = Ui.playerButton(this, Lang.t(this, "next_surah"), phoneMode ? 12 : 11);
             next.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     Player.savePosition(MainActivity.this);
                     Player.next(MainActivity.this); showPlayerFsControls();
                 }
             });
-            Button dim = Ui.button(this, Lang.s("تعتيم") + ": "
-                    + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 12);
-            dim.setOnClickListener(new View.OnClickListener() {
+            // v1.10.39 (Ali asked where the show/hide tajweed
+            // colours option is): it is in the player control
+            // row, and now also here in fullscreen controls.
+            final Button fsTajweed = Ui.playerButton(this,
+                    Lang.s("ألوان التجويد") + "\n"
+                            + (Prefs.tajweedOn(this)
+                                    ? Lang.s("مفعّل") : Lang.s("معطّل")), 11);
+            fsTajweed.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
-                    boolean now = !Prefs.readingDimOn(MainActivity.this);
-                    Prefs.setBool(MainActivity.this, "reading_dim_on", now);
-                    dim.setText(Lang.s("تعتيم") + ": "
-                            + (now ? Lang.s("مفعّل") : Lang.s("معطّل")));
-                    ui.removeCallbacks(redimRunnable);
-                    if (now) ui.postDelayed(redimRunnable, 4000);
-                    else applyDim();
-                    showPlayerFsControls();
+                    Prefs.setBool(MainActivity.this, "tajweed_on",
+                            !Prefs.tajweedOn(MainActivity.this));
+                    exitPlayerFullscreen();
+                    shownAyah = -1;
+                    show("player", false);
+                    enterPlayerFullscreen();
                 }
             });
-            Button exit = Ui.button(this, Lang.s("الخروج من ملء الشاشة"), 12);
+            Button exit = Ui.playerButton(this, Lang.s("الخروج من ملء الشاشة"), 12);
             exit.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { exitPlayerFullscreen(); }
             });
             playerFsControls.addView(prev, Ui.weightLp(1, Ui.dp(this, 3)));
             playerFsControls.addView(playerFsPlayBtn, Ui.weightLp(1, Ui.dp(this, 3)));
             playerFsControls.addView(next, Ui.weightLp(1, Ui.dp(this, 3)));
-            playerFsControls.addView(dim, Ui.weightLp(1, Ui.dp(this, 3)));
-            playerFsControls.addView(exit, Ui.weightLp(1.4f, Ui.dp(this, 3)));
+            playerFsControls.addView(fsTajweed, Ui.weightLp(1, Ui.dp(this, 3)));
+            playerFsControls.addView(exit, Ui.weightLp(1, Ui.dp(this, 3)));
             // v1.10.27: fullscreen focus trapped in its controls;
             // UP/DOWN stay, left/right walk the row — never the
             // hidden buttons behind the overlay.
             {
-                Button[] fsBtns = {prev, playerFsPlayBtn, next, dim, exit};
+                Button[] fsBtns = {prev, playerFsPlayBtn, next, fsTajweed, exit};
                 for (Button b : fsBtns)
                     if (b.getId() == View.NO_ID)
                         b.setId(View.generateViewId());
@@ -1059,8 +1079,7 @@ public class MainActivity extends Activity {
             updateHighlight();
             if (shownAyah < 0) renderCurrentAyah(firstTrackAyah(), 0);
             showPlayerFsControls();
-            applyDim();
-        } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {}
     }
     private void exitPlayerFullscreen() {
         try {
@@ -1098,7 +1117,7 @@ public class MainActivity extends Activity {
             try { CrashLog.record(this, "فتح شاشة " + screen, t); }
             catch (Throwable ignored) {}
             try {
-                currentScreen = screen;
+                currentScreen = screen; foregroundScreen = screen;
                 content.removeAllViews();
                 content.addView(heading(Lang.s("تعذّر عرض هذه الشاشة")));
                 content.addView(body(Lang.s("حدث خطأ أثناء عرض الشاشة وسُجّل في الإعدادات. الصوت إن كان يعمل لم يتوقف.")));
@@ -1113,7 +1132,7 @@ public class MainActivity extends Activity {
         }
     }
     private void phoneFallbackScreen() {
-        currentScreen = "phone";
+        currentScreen = "phone"; foregroundScreen = "phone";
         content.removeAllViews();
         content.addView(heading(Lang.s("التحكم والتحميل بالهاتف")));
         content.addView(body(Lang.s("تعذّر بدء خادم التحكم؛ تأكد أن الرسيفر متصل بالواي فاي ثم أعد فتح هذه الشاشة.")));
@@ -1146,18 +1165,33 @@ public class MainActivity extends Activity {
                 && !Prefs.linkServerEnabled(this)) remoteServer.stop();
         gridGen++; // cancels pending list batches (TV + phone)
         if (push && !screen.equals(currentScreen)) history.add(currentScreen);
-        currentScreen = screen;
+        currentScreen = screen; foregroundScreen = screen;
+        if ("player".equals(screen) || "reading".equals(screen)) {
+            // v1.10.38 (Ali): popup and its sound stop on the
+            // player and reading pages (they may appear on
+            // home and the other sections); adhan stays.
+            PopupAudio.stopNonPrayer();
+            try {
+                if (!OverlayService.prayerShowing)
+                    stopService(new Intent(this, OverlayService.class));
+            } catch (Throwable ignored) {}
+            try {
+                android.app.NotificationManager nm =
+                        (android.app.NotificationManager)
+                                getSystemService(NOTIFICATION_SERVICE);
+                if (nm != null) nm.cancel(8897);
+            } catch (Throwable ignored) {}
+        }
         if (!"player".equals(screen)) {
             exitPlayerFullscreen(); stopVoiceTracking();
             voiceUnavailableSession = false;
         }
         applyPlaybackUiMode();
-        ui.removeCallbacks(redimRunnable);
-        applyDim();
         if (liveFullscreen) exitLiveFullscreen();
         content.removeAllViews();
         scroll.scrollTo(0, 0);
-        seekBar = null; playButton = null; trackText = null; trackStatus = null; audioStatus = null; lightProgress = null; translationText = null; lastTrackIndex = -2; renderedBaseSsb = null; renderedSsb = null; renderedFsSsb = null; renderedForView = null; renderedAyah = -1; highlightSpans = null; highlightSpansFs = null; shownAyah = -1; shownWord = -1; stopLive();
+        scroll.setVerticalScrollBarEnabled(!"player".equals(screen));
+        seekBar = null; playButton = null; playerPanelFrame = null; trackText = null; trackStatus = null; audioStatus = null; lightProgress = null; translationText = null; lastTrackIndex = -2; renderedBaseSsb = null; renderedSsb = null; renderedFsSsb = null; renderedForView = null; renderedAyah = -1; highlightSpans = null; highlightSpansFs = null; shownAyah = -1; shownWord = -1; stopLive();
         if ("setup".equals(screen)) screenSetup();
         else if ("home".equals(screen)) screenHome();
         else if ("surahs".equals(screen)) screenSurahs();
@@ -1295,12 +1329,11 @@ public class MainActivity extends Activity {
     }
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
         if (event.getAction() == android.view.MotionEvent.ACTION_DOWN) {
-            boolean wasDim = wakeFromDim();
             if (playerFsOverlay != null && playerFsControls != null) {
                 boolean wasHidden = playerFsControls.getVisibility() != View.VISIBLE;
                 showPlayerFsControls();
-                if (wasHidden || wasDim) return true;
-            } else if (wasDim) return true; // first tap only wakes
+                if (wasHidden) return true;
+            }
         }
         if (liveFullscreen && liveExitFsBtn != null
                 && event.getAction() == android.view.MotionEvent.ACTION_DOWN) {
@@ -1309,6 +1342,37 @@ public class MainActivity extends Activity {
             if (wasHidden) return true; // first tap only reveals it
         }
         return super.dispatchTouchEvent(event);
+    }
+    @Override public void onConfigurationChanged(
+            android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        // v1.10.39: keep the player locked to one page after
+        // rotation/resize too.
+        if ("player".equals(currentScreen) && playerPanelFrame != null
+                && scroll != null) {
+            final FrameLayout pf = playerPanelFrame;
+            scroll.post(new Runnable() {
+                @Override public void run() {
+                    try {
+                        if (!"player".equals(currentScreen)
+                                || pf != playerPanelFrame
+                                || scroll.getHeight() <= 0) return;
+                        LinearLayout.LayoutParams lp =
+                                (LinearLayout.LayoutParams)
+                                        pf.getLayoutParams();
+                        int h = scroll.getHeight()
+                                - content.getPaddingTop()
+                                - content.getPaddingBottom()
+                                - lp.topMargin - lp.bottomMargin;
+                        if (h > 0 && lp.height != h) {
+                            lp.height = h; lp.weight = 0;
+                            pf.setLayoutParams(lp);
+                        }
+                        scroll.scrollTo(0, 0);
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
     }
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getAction() == KeyEvent.ACTION_DOWN
@@ -1321,12 +1385,11 @@ public class MainActivity extends Activity {
                     || kc0 == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
                     || kc0 == KeyEvent.KEYCODE_MEDIA_PLAY
                     || kc0 == KeyEvent.KEYCODE_MEDIA_PAUSE;
-            boolean wasDim = wakeFromDim();
             if (playerFsOverlay != null && playerFsControls != null) {
                 boolean wasHidden = playerFsControls.getVisibility() != View.VISIBLE;
                 showPlayerFsControls();
-                if ((wasHidden || wasDim) && !pass0) return true;
-            } else if (wasDim && !pass0) return true; // first key only wakes
+                if (wasHidden && !pass0) return true;
+            }
         }
         if (liveFullscreen && liveExitFsBtn != null
                 && event.getAction() == KeyEvent.ACTION_DOWN
@@ -1573,6 +1636,12 @@ public class MainActivity extends Activity {
         else finishAffinity();
     }
     @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if ("player".equals(currentScreen)
+                && (keyCode == KeyEvent.KEYCODE_PAGE_DOWN
+                        || keyCode == KeyEvent.KEYCODE_PAGE_UP
+                        || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN
+                        || keyCode == KeyEvent.KEYCODE_CHANNEL_UP))
+            return true; // one fixed page: never scroll down/up
         if (keyCode == KeyEvent.KEYCODE_PAGE_DOWN || keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN) {
             if (scroll != null) scroll.smoothScrollBy(0, scroll.getHeight() * 3 / 4);
             return true;
@@ -1597,6 +1666,104 @@ public class MainActivity extends Activity {
     }
     private TextView body(String s) { return Ui.text(this, s, phoneMode ? 14 : 13, Ui.TEXT, false); }
     private TextView muted(String s) { return Ui.text(this, s, phoneMode ? 12.5f : 11.5f, Ui.MUTED, false); }
+    /** v1.10.36 (Ali: adopt SurahQuran's tajweed site and put
+     *  the colour guide under the ayah box, taken from the
+     *  site): the 16 rules of its guide, each ■ in its colour
+     *  with its Arabic name (Arabic in every UI language).
+     *  Compact = names only, small and centred under the ayah;
+     *  detailed = name + what the colour means, for Settings.
+     *  Built once per screen, never during playback. */
+    private TextView tajweedLegendView(float sp, boolean detailed) {
+        SpannableStringBuilder legend = new SpannableStringBuilder();
+        // v1.10.39 (Ali: a detailed tajweed explanation in
+        // Settings beside the on/off option — every colour,
+        // its rule and what it does, taken from SurahQuran):
+        // detailed = colour + Arabic rule name + the site's
+        // example + when the rule occurs and how it is
+        // pronounced, in three languages with the rule names
+        // kept Arabic. The tiny in-box legend stays
+        // name-only with no explanation, as he ordered.
+        legend.append(Lang.s(detailed
+                ? "شرح تفصيلي لكل لون وحكمه وماذا يعمل، من مصحف التجويد الملوّن في سورة قرآن:"
+                : "دليل ألوان التجويد: "));
+        for (int i = 0; i < Tajweed.LEGEND.length; i++) {
+            String[] item = Tajweed.LEGEND[i];
+            if (detailed) legend.append("\n\n");
+            else if (i > 0) legend.append("  •  ");
+            int st = legend.length();
+            legend.append("■ ").append(item[1]);
+            legend.setSpan(new ForegroundColorSpan(
+                    Tajweed.colorFor(item[0])), st, legend.length(),
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (detailed && item.length > 4) {
+                legend.append(" — ").append(Lang.s("مثال"))
+                        .append(": ").append(item[3])
+                        .append("\n").append(Lang.s(item[4]));
+            } else if (detailed) {
+                legend.append(" — ").append(Lang.s(item[2]));
+            }
+        }
+        TextView tv = Ui.text(this, "", sp,
+                detailed ? Ui.TEXT : Ui.MUTED, false);
+        tv.setText(legend);
+        tv.setGravity(detailed ? Gravity.START : Gravity.CENTER);
+        tv.setLineSpacing(0, detailed ? 1.35f : 1.25f);
+        tv.setPadding(Ui.dp(this, 6), Ui.dp(this, 3),
+                Ui.dp(this, 6), Ui.dp(this, 2));
+        return tv;
+    }
+    /** v1.10.37 (Ali saw the 1.10.36 preview: delete the
+     *  explanation, each colour and its name only, very
+     *  small, INSIDE the tracking rectangle, not affecting
+     *  the ayat or overlapping them, same box shape as
+     *  before): a tiny name-only strip pinned at the bottom
+     *  inside the ayah box (8 columns x 2 rows on TV, 4 x 4
+     *  on phone), no title and no meaning text. The ayah
+     *  scroll area above it keeps its own space, so the
+     *  strip never overlaps the writing. Built once per
+     *  screen, never during playback, not focusable, so
+     *  audio, buttons, tracking and the yellow highlight
+     *  are untouched. */
+    private View tajweedLegendTiny() {
+        int cols = phoneMode ? 4 : 8;
+        GridLayout grid = new GridLayout(this);
+        grid.setColumnCount(cols);
+        grid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
+        grid.setUseDefaultMargins(false);
+        grid.setFocusable(false);
+        grid.setLayoutDirection(Lang.rtl(this)
+                ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+        // v1.10.40 (Ali): pull the tiny legend in from the
+        // sides so it sits centred at the bottom of the
+        // rectangle, clear of the corner mandala shapes.
+        int sidePad = Ui.dp(this, phoneMode ? 30 : 64);
+        grid.setPadding(sidePad, Ui.dp(this, 1),
+                sidePad, Ui.dp(this, 1));
+        for (int i = 0; i < Tajweed.LEGEND.length; i++) {
+            String[] item = Tajweed.LEGEND[i];
+            SpannableStringBuilder cell = new SpannableStringBuilder();
+            cell.append("\u25a0 ").append(item[1]);
+            cell.setSpan(new ForegroundColorSpan(
+                    Tajweed.colorFor(item[0])), 0, cell.length(),
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            TextView tv = Ui.text(this, "", phoneMode ? 7f : 7.5f,
+                    Ui.MUTED, true);
+            tv.setText(cell);
+            tv.setGravity(Gravity.CENTER);
+            tv.setSingleLine(true);
+            tv.setFocusable(false);
+            tv.setLineSpacing(0, 1f);
+            tv.setPadding(Ui.dp(this, 1), 0, Ui.dp(this, 1), 0);
+            GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
+                    GridLayout.spec(i / cols),
+                    GridLayout.spec(i % cols, 1f));
+            lp.width = 0;
+            lp.height = GridLayout.LayoutParams.WRAP_CONTENT;
+            lp.setMargins(0, 0, 0, 0);
+            grid.addView(tv, lp);
+        }
+        return grid;
+    }
     /** Shape-2 frame (corner mandalas + triangle bands) for ayah/dua rectangles. */
     private void ornament2(LinearLayout panel) {
         if (panel instanceof OrnamentFrames.PanelLayout)
@@ -2057,7 +2224,7 @@ public class MainActivity extends Activity {
             }
         });
         final String favKey = "surah:" + surah;
-        final Button fav = Ui.button(this, Prefs.isFavorite(this, favKey) ? Lang.s("إزالة من المفضلة") : Lang.s("إضافة إلى المفضلة"), 12);
+        final Button fav = Ui.playerButton(this, Prefs.isFavorite(this, favKey) ? Lang.s("إزالة من المفضلة") : Lang.s("إضافة إلى المفضلة"), 12);
         fav.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean added = Prefs.toggleFavorite(MainActivity.this, favKey);
@@ -2067,19 +2234,6 @@ public class MainActivity extends Activity {
         Button choose = Ui.button(this, Lang.s("اختيار قارئ"), 12);
         choose.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { show("reciters", true); }
-        });
-        final Button dimBtn = Ui.button(this, Lang.s("تعتيم") + ": "
-                + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), 12);
-        dimBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean now = !Prefs.readingDimOn(MainActivity.this);
-                Prefs.setBool(MainActivity.this, "reading_dim_on", now);
-                dimBtn.setText(Lang.s("تعتيم") + ": "
-                        + (now ? Lang.s("مفعّل") : Lang.s("معطّل")));
-                ui.removeCallbacks(redimRunnable);
-                if (now) ui.postDelayed(redimRunnable, 4000);
-                else applyDim();
-            }
         });
         final int[] fontSp = {Prefs.readingFontSp(this) > 0
                 ? Prefs.readingFontSp(this) : (phoneMode ? 20 : 22)};
@@ -2097,7 +2251,7 @@ public class MainActivity extends Activity {
         fontPlus.setTag("plus");
         fontMinus.setOnClickListener(fontClick);
         fontPlus.setOnClickListener(fontClick);
-        final Button fsBtn = Ui.button(this, Lang.s("ملء الشاشة"), 12);
+        final Button fsBtn = Ui.playerButton(this, Lang.s("ملء الشاشة"), 12);
         fsBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean now = !readingFullscreen;
@@ -2108,7 +2262,7 @@ public class MainActivity extends Activity {
             }
         });
         if (readingFullscreen) fsBtn.setText(Lang.s("خروج من ملء الشاشة"));
-        Button[] ctrls = {listen, choose, fav, dimBtn, fontMinus, fontPlus, fsBtn};
+        Button[] ctrls = {listen, choose, fav, fontMinus, fontPlus, fsBtn};
         if (phoneMode) {
             LinearLayout row2 = Ui.row(this);
             for (int i = 0; i < ctrls.length; i++)
@@ -2124,7 +2278,6 @@ public class MainActivity extends Activity {
             }
             content.addView(row);
         }
-        applyDim();
 
         final LinearLayout holder = Ui.column(this);
         final TextView loading = Ui.text(this, Lang.s("جارٍ تحميل نص السورة..."),
@@ -2142,19 +2295,20 @@ public class MainActivity extends Activity {
         Thread readingThread = new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    List<String> verses = null;
-                    boolean tajweedVerses = false;
+                    // v1.10.35: displayed text is ALWAYS the
+                    // plain Uthmani text; tajweed markup only
+                    // supplies colours mapped onto it.
+                    List<String> verses = Api.surahText(
+                            MainActivity.this, surah);
+                    List<String> tajweedVerses = null;
                     if (Prefs.tajweedOn(MainActivity.this)) {
                         try {
-                            verses = Api.surahTajweedText(
+                            tajweedVerses = Api.surahTajweedText(
                                     MainActivity.this, surah);
-                            tajweedVerses = verses != null;
-                        } catch (Exception ignored) { verses = null; }
+                        } catch (Exception ignored) { tajweedVerses = null; }
                     }
-                    if (verses == null)
-                        verses = Api.surahText(MainActivity.this, surah);
                     final List<String> fVerses = verses;
-                    final boolean fTajweed = tajweedVerses;
+                    final List<String> fTajweed = tajweedVerses;
                     java.util.List<String> trans = null;
                     int trId = Lang.translationId(MainActivity.this);
                     if (trId > 0) trans = fetchTranslationCapped(surah, trId);
@@ -2170,8 +2324,10 @@ public class MainActivity extends Activity {
                                 android.text.SpannableStringBuilder sb =
                                         new android.text.SpannableStringBuilder();
                                 for (int i = from; i < to; i++) {
-                                    if (fTajweed)
-                                        Tajweed.append(sb, fVerses.get(i).trim());
+                                    if (fTajweed != null && i < fTajweed.size())
+                                        Tajweed.appendPlain(sb,
+                                                fVerses.get(i).trim(),
+                                                fTajweed.get(i).trim());
                                     else sb.append(fVerses.get(i).trim());
                                     sb.append(" ");
                                     int markStart = sb.length();
@@ -2185,7 +2341,8 @@ public class MainActivity extends Activity {
                                     if (i < to - 1) sb.append("  ");
                                 }
                                 TextView block = Ui.text(MainActivity.this, "",
-                                        fontSp[0], Ui.TEXT, false);
+                                        fontSp[0], fTajweed != null ? Ui.TEXT
+                                                : Color.WHITE, false);
                                 Fonts.applyQuran(block);
                                 block.setText(sb);
                                 block.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
@@ -2414,6 +2571,7 @@ public class MainActivity extends Activity {
         // Ornate player panel (v1.8): reciter on top, glowing light
         // progress toward the mushaf, current ayah at the bottom.
         FrameLayout panelFrame = new FrameLayout(this);
+        playerPanelFrame = panelFrame;
         panelFrame.setBackgroundResource(R.drawable.hero_bg);
         LinearLayout panel = Ui.column(this);
         if (phoneMode) panel.setPadding(Ui.dp(this, 10), Ui.dp(this, 6), Ui.dp(this, 10), Ui.dp(this, 8));
@@ -2432,6 +2590,7 @@ public class MainActivity extends Activity {
         if (phoneMode) {
             TextView surahTop = Ui.text(this, Lang.s("سورة ") + Lang.surahName(surah), 17, Ui.TEXT, true);
             surahTop.setGravity(Gravity.CENTER);
+            surahTop.setSingleLine(true);
             panel.addView(surahTop);
         }
 
@@ -2444,27 +2603,28 @@ public class MainActivity extends Activity {
             @Override public void onTogglePlay() { Player.savePosition(MainActivity.this); Player.toggle(); }
         });
         panel.addView(lightProgress, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 56 : 20)));
+                LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 40 : 20)));
         timeLabel = muted("0:00 / 0:00");
         timeLabel.setGravity(Gravity.CENTER);
+        timeLabel.setSingleLine(true);
         panel.addView(timeLabel);
 
         LinearLayout row = Ui.row(this);
-        Button prev = Ui.button(this, Lang.t(this, "prev_surah"), phoneMode ? 12 : 10);
+        Button prev = Ui.playerButton(this, Lang.t(this, "prev_surah"), phoneMode ? 12 : 10);
         prev.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.previous(MainActivity.this); } });
-        playButton = Ui.button(this, Player.isPreparing() ? Lang.t(this, "loading") : (Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play")), phoneMode ? 14 : 11);
+        playButton = Ui.playerButton(this, Player.isPreparing() ? Lang.t(this, "loading") : (Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play")), phoneMode ? 14 : 11);
         playButton.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.toggle(); } });
-        Button next = Ui.button(this, Lang.t(this, "next_surah"), phoneMode ? 12 : 10);
+        Button next = Ui.playerButton(this, Lang.t(this, "next_surah"), phoneMode ? 12 : 10);
         next.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.next(MainActivity.this); } });
         final String favKey = "audio:" + r.code + ":" + surah;
-        final Button fav = Ui.button(this, Prefs.isFavorite(this, favKey) ? "★" : "☆", 14);
+        final Button fav = Ui.playerButton(this, Prefs.isFavorite(this, favKey) ? Lang.s("المفضلة") + " ★" : Lang.s("المفضلة") + " ☆", phoneMode ? 12 : 10);
         fav.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 boolean added = Prefs.toggleFavorite(MainActivity.this, favKey);
-                fav.setText(added ? "★" : "☆");
+                fav.setText(added ? Lang.s("المفضلة") + " ★" : Lang.s("المفضلة") + " ☆");
             }
         });
-        Button read = Ui.button(this, Lang.t(this, "read_surah"), phoneMode ? 12 : 10);
+        Button read = Ui.playerButton(this, Lang.t(this, "read_surah"), phoneMode ? 12 : 10);
         read.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { selectedSurah = Player.surah() > 0 ? Player.surah() : selectedSurah; show("reading", true); }
         });
@@ -2472,31 +2632,30 @@ public class MainActivity extends Activity {
         row.addView(playButton, Ui.weightLp(1, Ui.dp(this, 3)));
         row.addView(next, Ui.weightLp(1, Ui.dp(this, 3)));
         if (phoneMode) {
+            LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            prLp.setMargins(Ui.dp(this, 5), Ui.dp(this, 2),
+                    Ui.dp(this, 5), Ui.dp(this, 2));
+            row.setLayoutParams(prLp);
             panel.addView(row);
             LinearLayout row2 = Ui.row(this);
             row2.addView(read, Ui.weightLp(1, Ui.dp(this, 3)));
-            row2.addView(fav, Ui.weightLp(0.5f, Ui.dp(this, 3)));
+            row2.addView(fav, Ui.weightLp(1, Ui.dp(this, 3)));
+            LinearLayout.LayoutParams pr2Lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            pr2Lp.setMargins(Ui.dp(this, 5), Ui.dp(this, 2),
+                    Ui.dp(this, 5), Ui.dp(this, 2));
+            row2.setLayoutParams(pr2Lp);
             panel.addView(row2);
         } else {
             row.addView(read, Ui.weightLp(1, Ui.dp(this, 2)));
-            // fav joins the single compact TV row below, after dim/fs
+            // fav joins the single compact TV row below
         }
 
         LinearLayout row2 = Ui.row(this);
-        final Button dimBtn = Ui.button(this, Lang.s("تعتيم") + ": "
-                + (Prefs.readingDimOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), phoneMode ? 12 : 10);
-        dimBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean now = !Prefs.readingDimOn(MainActivity.this);
-                Prefs.setBool(MainActivity.this, "reading_dim_on", now);
-                dimBtn.setText(Lang.s("تعتيم") + ": "
-                        + (now ? Lang.s("مفعّل") : Lang.s("معطّل")));
-                ui.removeCallbacks(redimRunnable);
-                if (now) ui.postDelayed(redimRunnable, 4000);
-                else applyDim();
-            }
-        });
-        final Button fsBtn = Ui.button(this, Lang.s("ملء الشاشة") + ": "
+        final Button fsBtn = Ui.playerButton(this, Lang.s("ملء الشاشة") + ": "
                 + (Prefs.playerFullscreenOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), phoneMode ? 12 : 10);
         fsBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -2507,26 +2666,77 @@ public class MainActivity extends Activity {
                 if (now) enterPlayerFullscreen();
             }
         });
+        // v1.10.38 (Ali): a saved show/hide option for the
+        // tajweed colours in the player itself (same option as
+        // Settings): on = letter colours + the tiny legend at
+        // the bottom of the tracking rectangle; off = all text
+        // plain white and the legend gone. Tracking and the
+        // yellow highlight are untouched either way.
+        // v1.10.39 (Ali asked where the show/hide tajweed
+        // colours option is): it lives HERE, in the player
+        // control row above the ayah box — now wider and on
+        // two clear lines so it cannot be missed, reachable
+        // by remote left/right like every other control.
+        final Button tajweedBtn = Ui.playerButton(this,
+                Lang.s("ألوان التجويد") + "\n"
+                        + (Prefs.tajweedOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")),
+                phoneMode ? 12 : 10);
+        tajweedBtn.setSingleLine(false);
+        tajweedBtn.setMaxLines(2);
+        tajweedBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Prefs.setBool(MainActivity.this, "tajweed_on",
+                        !Prefs.tajweedOn(MainActivity.this));
+                shownAyah = -1; // re-render ayah + legend at once
+                show("player", false);
+            }
+        });
+        // v1.10.40 (Ali): the rectangles are consistent —
+        // every control rectangle the same colour, shape,
+        // width and height, and the row starts exactly where
+        // the ayah rectangle starts and ends exactly where
+        // it ends (same side inset, button margins folded
+        // in). The ayah rectangle itself is smaller now.
+        final int rectInset = Ui.dp(this, phoneMode ? 8 : 36);
         if (phoneMode) {
-            row2.addView(dimBtn, Ui.weightLp(1, Ui.dp(this, 3)));
             row2.addView(fsBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+            row2.addView(tajweedBtn, Ui.weightLp(1, Ui.dp(this, 3)));
+            LinearLayout.LayoutParams r1Lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            r1Lp.setMargins(rectInset - Ui.dp(this, 3), Ui.dp(this, 2),
+                    rectInset - Ui.dp(this, 3), Ui.dp(this, 2));
+            row.setLayoutParams(r1Lp);
+            LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            r2Lp.setMargins(rectInset - Ui.dp(this, 3), Ui.dp(this, 2),
+                    rectInset - Ui.dp(this, 3), Ui.dp(this, 2));
+            row2.setLayoutParams(r2Lp);
             panel.addView(row2);
         } else {
             // One small compact control row at the top on TV:
-            // prev / play / next / read / dim / fullscreen / fav.
-            row.addView(dimBtn, Ui.weightLp(1, Ui.dp(this, 2)));
+            // prev / play / next / read / fullscreen /
+            // tajweed colours / fav — all equal rectangles.
             row.addView(fsBtn, Ui.weightLp(1, Ui.dp(this, 2)));
-            row.addView(fav, Ui.weightLp(0.45f, Ui.dp(this, 2)));
-            Button[] tvBtns = {prev, playButton, next, read, dimBtn, fsBtn, fav};
+            row.addView(tajweedBtn, Ui.weightLp(1, Ui.dp(this, 2)));
+            row.addView(fav, Ui.weightLp(1, Ui.dp(this, 2)));
+            Button[] tvBtns = {prev, playButton, next, read, fsBtn, tajweedBtn, fav};
             for (Button b : tvBtns) {
-                // v1.10.16 (Ali photo): small coordinated controls,
-                // not big gold rectangles.
-                b.setMinHeight(Ui.dp(this, 26));
-                b.setMinimumHeight(Ui.dp(this, 26));
-                b.setLayoutParams(Ui.weightLp(b == fav ? 0.45f : 1, Ui.dp(this, 2)));
-                b.setPadding(Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2));
-                b.setSingleLine(true);
+                b.setMinHeight(Ui.dp(this, 42));
+                b.setMinimumHeight(Ui.dp(this, 42));
+                LinearLayout.LayoutParams blp = Ui.weightLp(1, Ui.dp(this, 2));
+                blp.height = Ui.dp(this, 42);
+                b.setLayoutParams(blp);
+                b.setPadding(Ui.dp(this, 2), Ui.dp(this, 1), Ui.dp(this, 2), Ui.dp(this, 1));
+                if (b != tajweedBtn) b.setSingleLine(true);
             }
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            rowLp.setMargins(rectInset - Ui.dp(this, 2), Ui.dp(this, 2),
+                    rectInset - Ui.dp(this, 2), Ui.dp(this, 2));
+            row.setLayoutParams(rowLp);
             panel.addView(row);
             // v1.10.27: explicit focus chain inside the player —
             // left/right walk the row, up goes to the seek line,
@@ -2556,67 +2766,127 @@ public class MainActivity extends Activity {
         // freed height goes to the ayah/tracking box below.
         // v1.10.16: visible fetching status while audio attempts
         // (CDN/resolve/download/original, 12s watchdog each) run.
+        // v1.10.39 one fixed page: both status lines reserve
+        // their height (INVISIBLE, never GONE) and stay on
+        // one line, so the shape never jumps or grows past
+        // the screen when a status appears/disappears.
         audioStatus = Ui.text(this, Player.statusText(), phoneMode ? 14 : 12, Ui.GOLD, true);
         audioStatus.setGravity(Gravity.CENTER);
-        audioStatus.setVisibility(Player.isPreparing() ? View.VISIBLE : View.GONE);
-        panel.addView(audioStatus);
+        audioStatus.setSingleLine(true);
+        audioStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        audioStatus.setVisibility(Player.isPreparing() ? View.VISIBLE : View.INVISIBLE);
+        panel.addView(audioStatus, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, phoneMode ? 20 : 18)));
         trackStatus = muted(Lang.s("جارٍ تحميل نص السورة..."));
-        trackStatus.setVisibility(View.GONE);
-        panel.addView(trackStatus);
-        FrameLayout ayahFrame = new FrameLayout(this);
-        ayahFrame.setBackgroundResource(R.drawable.panel_bg);
-        LinearLayout ayahCol = Ui.column(this);
-        ayahCol.setPadding(Ui.dp(this, 10), Ui.dp(this, phoneMode ? 6 : 3), Ui.dp(this, 10), Ui.dp(this, phoneMode ? 8 : 4));
+        trackStatus.setGravity(Gravity.CENTER);
+        trackStatus.setSingleLine(true);
+        trackStatus.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        trackStatus.setVisibility(View.INVISIBLE);
+        panel.addView(trackStatus, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, phoneMode ? 20 : 18)));
+        // v1.10.38 (Ali: restore the old design — why did you
+        // change the whole shape?): the ayah box is back to
+        // the old design as in his photo before the v1.10.36/
+        // 37 shape changes — ornate panel with the corner
+        // mandala circles and zigzag bands (shape-2 frame),
+        // surah/ayah name and writing in their old places.
+        // Only his explicit requests stay: letter-only
+        // tajweed colours, the tiny colour+name legend inside
+        // the bottom of the tracking rectangle, lit player
+        // buttons, and the faster audio start.
+        LinearLayout ayahCol = Ui.panel(this, false);
+        ornament2(ayahCol);
         trackAyahLabel = Ui.text(this, Lang.t(this, "current_ayah"), phoneMode ? 13 : 11, Ui.GOLD, true);
         trackAyahLabel.setGravity(Gravity.CENTER);
         ayahCol.addView(trackAyahLabel);
         trackScroll = new ScrollView(this);
         trackScroll.setFocusable(false);
-        trackText = Ui.text(this, "", phoneMode ? 19 : 18, Ui.TEXT, false);
+        trackText = Ui.text(this, "", phoneMode ? 19 : 18,
+                Prefs.tajweedOn(this) ? Ui.TEXT : Color.WHITE, false);
         Fonts.applyQuran(trackText);
         trackText.setGravity(Gravity.CENTER);
         trackText.setLineSpacing(0, 1.5f);
-        trackText.setPadding(Ui.dp(this, 8), Ui.dp(this, phoneMode ? 6 : 3), Ui.dp(this, 8), Ui.dp(this, phoneMode ? 6 : 3));
+        trackText.setPadding(Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
         trackScroll.addView(trackText, new ScrollView.LayoutParams(
                 ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
-        ayahCol.addView(trackScroll, phoneMode
-                ? new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 148))
-                : new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        ayahCol.addView(trackScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         translationText = Ui.text(this, "", phoneMode ? 13 : 11, Ui.MUTED, false);
         translationText.setGravity(Gravity.CENTER);
+        translationText.setMaxLines(2);
+        translationText.setEllipsize(android.text.TextUtils.TruncateAt.END);
         translationText.setVisibility(Lang.translationId(this) > 0 ? View.VISIBLE : View.GONE);
-        ayahCol.addView(translationText);
-        ayahFrame.addView(ayahCol);
-        ayahFrame.addView(new OrnamentFrames.FrameView(this, OrnamentFrames.SHAPE2, true), new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        if (phoneMode) {
-            panel.addView(ayahFrame, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 2)));
-        } else {
+        ayahCol.addView(translationText, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, phoneMode ? 36 : 30)));
+        // v1.10.37 (Ali): colour + name only, very small,
+        // inside the tracking rectangle at its bottom; the
+        // ayah scroll area above keeps its own space, so it
+        // neither affects nor overlaps the ayat.
+        if (Prefs.tajweedOn(this))
+            ayahCol.addView(tajweedLegendTiny(),
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT));
+        {
+            // v1.10.40 (Ali): smaller ayah rectangle — inset
+            // from both sides (the control row above starts
+            // and ends with it) and capped in height, with
+            // the leftover page height as quiet space below.
+            // Long ayahs still shrink their type to fit
+            // inside it; the page never scrolls.
+            int ayahH = Math.min(Ui.dp(this, phoneMode ? 330 : 300),
+                    (int) (getResources().getDisplayMetrics().heightPixels * 0.52f));
+            ayahH = Math.max(ayahH, Ui.dp(this, 180));
             LinearLayout.LayoutParams afLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
-            afLp.setMargins(Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2), Ui.dp(this, 2));
-            panel.addView(ayahFrame, afLp);
+                    LinearLayout.LayoutParams.MATCH_PARENT, ayahH);
+            afLp.setMargins(rectInset, Ui.dp(this, 6),
+                    rectInset, Ui.dp(this, 8));
+            panel.addView(ayahCol, afLp);
+            View spacer = new View(this);
+            panel.addView(spacer, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         }
         panelFrame.addView(panel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                phoneMode ? FrameLayout.LayoutParams.WRAP_CONTENT
-                        : FrameLayout.LayoutParams.MATCH_PARENT));
+                FrameLayout.LayoutParams.MATCH_PARENT));
         panelFrame.addView(new PopupBorderView(this), new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        if (phoneMode) {
-            content.addView(panelFrame, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, Ui.dp(this, 4)));
-        } else {
-            // Fill the viewport height (scroll fillViewport is on for
-            // TV) so the ayah box takes all remaining space and the
-            // page never needs scrolling.
-            LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(
+        {
+            // v1.10.39 (Ali: everything on ONE page, never
+            // scroll down, this shape fixed on screen and
+            // only the ayat/tracking change): the panel is
+            // locked to the exact viewport height below the
+            // header/nav, on TV and phone alike. The ayah
+            // box flexes inside it; nothing can push the
+            // page taller than the screen.
+            final LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, 0, 1);
             pfLp.setMargins(Ui.dp(this, 4), Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2));
             content.addView(panelFrame, pfLp);
+            final FrameLayout pf = panelFrame;
+            content.post(new Runnable() {
+                @Override public void run() {
+                    try {
+                        if (!"player".equals(currentScreen)
+                                || pf != playerPanelFrame
+                                || scroll == null || scroll.getHeight() <= 0)
+                            return;
+                        int h = scroll.getHeight()
+                                - content.getPaddingTop()
+                                - content.getPaddingBottom()
+                                - pfLp.topMargin - pfLp.bottomMargin;
+                        if (h > 0 && pfLp.height != h) {
+                            pfLp.height = h;
+                            pfLp.weight = 0;
+                            pf.setLayoutParams(pfLp);
+                        }
+                        scroll.scrollTo(0, 0);
+                    } catch (Throwable ignored) {}
+                }
+            });
         }
         // v1.10.20 test (Ali found the difference himself): the
         // normal player did not work, but switching away so the
@@ -2632,11 +2902,10 @@ public class MainActivity extends Activity {
         // fetches: no tracking load and no fast polling until
         // playback is actually playing, then tracking loads.
         // Fullscreen tracking no longer auto-enters on this screen
-        // (button only); dim stays off unless the user enabled it.
+        // (button only).
         scheduleTrackingWhenPlaying(r, surah);
         startTrackPolling();
         refreshPlayerScreen();
-        applyDim();
     }
     /** Load ayah tracking only after audio is really playing
      *  (plus a short grace), never while it is still fetching —
@@ -2724,7 +2993,7 @@ public class MainActivity extends Activity {
             String t = Player.statusText();
             if (!t.equals(String.valueOf(audioStatus.getText())))
                 audioStatus.setText(t);
-            int vis = Player.isPreparing() ? View.VISIBLE : View.GONE;
+            int vis = Player.isPreparing() ? View.VISIBLE : View.INVISIBLE;
             if (audioStatus.getVisibility() != vis)
                 audioStatus.setVisibility(vis);
         }
@@ -3688,7 +3957,7 @@ public class MainActivity extends Activity {
                                         if (fNote != null) {
                                             trackStatus.setText(fNote);
                                             trackStatus.setVisibility(View.VISIBLE);
-                                        } else trackStatus.setVisibility(View.GONE);
+                                        } else trackStatus.setVisibility(View.INVISIBLE);
                                     }
                                     renderCurrentAyah(firstTrackAyah(), 0);
                                     updateHighlight();
@@ -3787,17 +4056,42 @@ public class MainActivity extends Activity {
             // elegantly in the box. Set only on ayah change:
             // setTextSize forces a full re-layout.
             float sp = words.size() <= 12 ? 34f : words.size() <= 30 ? 30f
-                    : words.size() <= 65 ? 25f : 21f;
+                    : words.size() <= 65 ? 25f : words.size() <= 100 ? 19f : 16f;
             if (phoneMode) sp -= 9f;
+            // v1.10.39 one fixed page: shrink further (only on
+            // ayah change, using the real box size) until the
+            // whole ayah fits inside the box, so following the
+            // tracking never needs scrolling down.
+            try {
+                if (trackScroll != null && trackScroll.getWidth() > 0
+                        && trackScroll.getHeight() > 0) {
+                    int chars = 0;
+                    for (Api.Word w : words) chars += w.text.length() + 1;
+                    float density = getResources().getDisplayMetrics().density;
+                    float minSp = phoneMode ? 11f : 13f;
+                    while (sp > minSp) {
+                        float charsPerLine = Math.max(8f,
+                                (trackScroll.getWidth() - Ui.dp(this, 24))
+                                        / (sp * density * 0.62f));
+                        float lines = (float) Math.ceil(chars / charsPerLine);
+                        float needH = lines * sp * density * 1.5f
+                                + Ui.dp(this, 12);
+                        if (needH <= trackScroll.getHeight()) break;
+                        sp -= 1f;
+                    }
+                }
+            } catch (Throwable ignored) {}
             trackText.setTextSize(
                     android.util.TypedValue.COMPLEX_UNIT_SP, sp);
             SpannableStringBuilder ssb = new SpannableStringBuilder();
             renderedWordSpans.clear();
-            for (Api.Word w : words) {
+            for (int wi = 0; wi < words.size(); wi++) {
+                Api.Word w = words.get(wi);
                 if (ssb.length() > 0) ssb.append(' ');
                 int start = ssb.length();
                 if (tajweed && w.tajweed != null && !w.tajweed.isEmpty())
-                    Tajweed.append(ssb, w.tajweed);
+                    Tajweed.appendPlain(ssb, w.text, w.tajweed,
+                            wi == words.size() - 1);
                 else ssb.append(w.text);
                 renderedWordSpans.put(w.position,
                         new int[]{start, ssb.length()});
@@ -3852,7 +4146,7 @@ public class MainActivity extends Activity {
         trackText.setText(shown, TextView.BufferType.SPANNABLE);
         if (playerFsOverlay != null && playerFsText != null) {
             float fsp = words.size() <= 12 ? 46f : words.size() <= 30 ? 38f
-                    : words.size() <= 65 ? 30f : 25f;
+                    : words.size() <= 65 ? 30f : words.size() <= 100 ? 24f : 20f;
             if (phoneMode) fsp -= 12f;
             if (ayahChanged || playerFsText.getTextSize()
                     != fsp * getResources().getDisplayMetrics().scaledDensity)
@@ -4190,11 +4484,11 @@ public class MainActivity extends Activity {
         texts.addView(miniAyahText, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, 24)));
         playerBar.addView(texts, Ui.weightLp(3, Ui.dp(this, 4)));
-        Button toggle = Ui.button(this, Player.isPlaying() ? "⏸" : "▶", 13);
+        Button toggle = Ui.playerButton(this, Player.isPlaying() ? "⏸" : "▶", 13);
         toggle.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.toggle(); } });
-        Button open = Ui.button(this, Lang.s("المشغّل"), 11);
+        Button open = Ui.playerButton(this, Lang.s("المشغّل"), 11);
         open.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { show("player", true); } });
-        Button close = Ui.button(this, Lang.t(this, "close"), 11);
+        Button close = Ui.playerButton(this, Lang.t(this, "close"), 11);
         close.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Player.savePosition(MainActivity.this);
@@ -5176,11 +5470,13 @@ public class MainActivity extends Activity {
 
     private void screenSources() {
         content.addView(heading(Lang.s("المصادر")));
-        content.addView(body(Lang.s("يجمع التطبيق المحتوى في فهرس موحّد دون نسخ المواقع أو إعادة استضافة الصوتيات. قائمة القرّاء من السبيل وسورة قرآن، وMP3Quran هو مصدر التتبّع الأساسي: توقيتات الآيات والكلمات منه، ويُشغَّل ملفه نفسه أولًا عند وجود توقيتات له حتى يطابق التتبّع المسموع، والسبيل وسورة قرآن بديلان للصوت والتتبّع لمن لا توقيتات له عند MP3Quran، ونص الآيات وكلماتها وبحثها من Quran.com، والأذكار والأدعية من حصن المسلم. جميع الحقوق محفوظة لأصحابها، والروابط أدناه للمصادر المستخدمة فعلًا.")
-                + " " + Lang.s("الألوان من مصحف التجويد في Quran.com، وتظهر في القراءة والمشغّل والتتبّع، وتحديد الكلمة الذهبي يبقى مميزًا فوقها.")));
+        content.addView(body(Lang.s("يجمع التطبيق المحتوى في فهرس موحّد دون نسخ المواقع أو إعادة استضافة الصوتيات. قائمة القرّاء من السبيل وسورة قرآن، وMP3Quran هو مصدر التتبّع الأساسي: توقيتات الآيات والكلمات منه، ويُشغَّل ملفه نفسه أولًا عند وجود توقيتات له حتى يطابق التتبّع المسموع، والسبيل وسورة قرآن بديلان للصوت والتتبّع لمن لا توقيتات له عند MP3Quran، ونص الآيات وخطها من مجمع الملك فهد لطباعة المصحف الشريف (المدينة المنورة)، وبحث الآيات من Quran.com، وألوان التجويد ودليلها من مصحف التجويد الملوّن في سورة قرآن، وعلامات مواضع حروفها من Quran.com، والأذكار والأدعية من حصن المسلم. جميع الحقوق محفوظة لأصحابها، والروابط أدناه للمصادر المستخدمة فعلًا.")
+                + " " + Lang.s("نص الآيات وخطها من مجمع الملك فهد لطباعة المصحف الشريف كما هو حرفًا بحرف، وألوان التجويد ودليلها من مصحف التجويد الملوّن في سورة قرآن، وعلامات مواضع حروفها من Quran.com تُرسم فوق النص دون تغيير حرف منه، وتظهر في القراءة والمشغّل والتتبّع، وتحديد الكلمة الذهبي يبقى مميزًا فوقها.")));
         String[][] sources = {
+            {Lang.s("مجمع الملك فهد لطباعة المصحف الشريف - نص القرآن وخطه (رواية حفص)"), "https://qurancomplex.gov.sa/quran-developer-platform"},
             {Lang.s("السبيل - Assabile (585 قارئًا)"), "https://ar.assabile.com/quran"},
             {Lang.s("سورة قرآن - SurahQuran (جميع القراء)"), "https://surahquran.com/qura.html"},
+            {Lang.s("سورة قرآن - مصحف التجويد الملوّن (ألوان التجويد ودليلها)"), "https://surahquran.com/mushaf-tajweed-index.html"},
             {Lang.s("MP3Quran - مصدر التتبّع الأساسي (توقيتات الآيات والكلمات وصوتها)"), "https://mp3quran.net/"},
             {Lang.s("quran-word-align - توقيتات كلمات دقيقة لملفات بعينها (CC BY 4.0)"), "https://github.com/voltarostudio/quran-word-align"},
             {Lang.s("eQuran - الاستماع إلى القرآن"), Guard.s("Mqhds01Q/t5JFUyOQButMM/jVbpdDu+JSBlF")},
@@ -5334,6 +5630,73 @@ public class MainActivity extends Activity {
             }
         });
         return b;
+    }
+
+
+    /** Per-type popup controls (Ali v1.10.40): on/off,
+     *  appearance interval and display duration for ONE
+     *  popup type alone, each saved separately. */
+    private void addPopupTypeControls(LinearLayout content, String key,
+                                      String label, boolean on,
+                                      String onPrefKey, boolean withInterval) {
+        content.addView(toggleButton(label, on, onPrefKey),
+                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                        Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        if (withInterval) {
+            final int[] intervals = {10, 15, 30, 40, 60, 120};
+            final String[] labels = new String[intervals.length];
+            for (int i = 0; i < intervals.length; i++)
+                labels[i] = Lang.s("كل ") + intervals[i] + Lang.s(" دقيقة");
+            int idx = 3;
+            for (int i = 0; i < intervals.length; i++)
+                if (intervals[i] == Prefs.popupIntervalMin(this, key)) idx = i;
+            final Button btn = Ui.button(this, label + " - "
+                    + Lang.s("وقت الظهور: ") + labels[idx], 13);
+            btn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle(label + " - " + Lang.s("وقت الظهور"))
+                            .setItems(labels, new DialogInterface.OnClickListener() {
+                                @Override public void onClick(DialogInterface d, int which) {
+                                    Prefs.setInt(MainActivity.this,
+                                            "popup_interval_" + key, intervals[which]);
+                                    btn.setText(label + " - " + Lang.s("وقت الظهور: ")
+                                            + labels[which]);
+                                    Scheduler.resetPopupType(MainActivity.this, key);
+                                    Scheduler.scheduleAll(MainActivity.this);
+                                }
+                            }).show();
+                }
+            });
+            content.addView(btn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        }
+        final int[] durations = {10, 20, 30, 60};
+        final String[] dLabels = new String[durations.length];
+        for (int i = 0; i < durations.length; i++)
+            dLabels[i] = durations[i] + Lang.s(" ثانية");
+        int dIdx = 1;
+        for (int i = 0; i < durations.length; i++)
+            if (durations[i] == Prefs.popupDurationSecType(this, key)) dIdx = i;
+        final Button dBtn = Ui.button(this, label + " - "
+                + Lang.s("مدة الظهور: ") + dLabels[dIdx], 13);
+        dBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle(label + " - " + Lang.s("مدة الظهور"))
+                        .setItems(dLabels, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) {
+                                Prefs.setInt(MainActivity.this,
+                                        "popup_duration_" + key, durations[which]);
+                                dBtn.setText(label + " - " + Lang.s("مدة الظهور: ")
+                                        + dLabels[which]);
+                                Scheduler.scheduleAll(MainActivity.this);
+                            }
+                        }).show();
+            }
+        });
+        content.addView(dBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
     }
 
     private void screenRamadan() {
@@ -5549,8 +5912,8 @@ public class MainActivity extends Activity {
                 for (Api.Word w : trackWords) {
                     if (w.ayah != ayah) continue;
                     if (words.length() > 0) { words.append('\u0001'); positions.append(','); }
-                    words.append(w.tajweed != null && !w.tajweed.isEmpty()
-                            ? w.tajweed : w.text);
+                    words.append(w.text).append('\u0002')
+                            .append(w.tajweed == null ? "" : w.tajweed);
                     positions.append(w.position);
                 }
                 if (words.length() == 0) ayah = 0;
@@ -5856,7 +6219,8 @@ public class MainActivity extends Activity {
         content.addView(heading(Lang.s("الآن على الشاشة")));
         linkNowView = body(Lang.s("جارٍ جلب حالة الشاشة..."));
         content.addView(linkNowView);
-        linkAyahView = Ui.text(this, "", 21, Ui.TEXT, false);
+        linkAyahView = Ui.text(this, "", 21,
+                Prefs.tajweedOn(this) ? Ui.TEXT : Color.WHITE, false);
         Fonts.applyQuran(linkAyahView);
         linkAyahView.setGravity(Gravity.CENTER);
         linkAyahView.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
@@ -6276,8 +6640,11 @@ public class MainActivity extends Activity {
                 for (int i = 0; i < words.length; i++) {
                     if (ssb.length() > 0) ssb.append(' ');
                     int start = ssb.length();
-                    if (tajweed) Tajweed.append(ssb, words[i]);
-                    else ssb.append(Tajweed.plain(words[i]));
+                    String[] parts = words[i].split("\u0002", -1);
+                    if (tajweed && parts.length > 1 && !parts[1].isEmpty())
+                        Tajweed.appendPlain(ssb, parts[0], parts[1],
+                                i == words.length - 1);
+                    else ssb.append(parts[0]);
                     if (word > 0 && i < positions.length
                             && parseIntSafe(positions[i]) == word) {
                         hlStart = start; hlEnd = ssb.length();
@@ -6501,7 +6868,8 @@ public class MainActivity extends Activity {
         }
 
         content.addView(heading(Lang.s("النوافذ المنبثقة والتنبيهات")));
-        content.addView(muted(Lang.s("النوافذ المنبثقة لا تظهر فوق التطبيق أثناء فتحه حتى لا تؤثر على القراءة والتتبّع، وتظهر فقط والتطبيق مغلق أو في الخلفية فوق غيره، بمواعيدها وخياراتها كما هي.")));
+        content.addView(muted(Lang.s("النافذة المنبثقة وصوتها يعملان على صفحة هوم الرسيفر وجميع أقسامه خارج التطبيق، ويتوقفان داخل التطبيق أثناء تشغيل القرآن والقراءة حتى لا يؤثرا عليها، والأذان يبقى، بمواعيدها وخياراتها كما هي.")));
+        content.addView(muted(Lang.s("محتوى النافذة المنبثقة يتناوب بالتساوي دون أن يطغى نوع على الباقي: تذكير رمضان بالعد التنازلي وفضل رمضان وأدعيته، وآيات مختارة لأمور الحياة، وأدعية متنوعة، وأدعية حصن المسلم بالصوت، وتذكير الصلاة بالصوت في وقته، ولكل منها خياره في الإعدادات هنا.")));
         final String[] tickerSpeedLabels = {Lang.s("بطيئة"), Lang.s("متوسطة"), Lang.s("سريعة")};
         final Button tickerSpeedBtn = Ui.button(this,
                 Lang.s("سرعة شريط الأخبار المنبثق: ") + tickerSpeedLabels[Prefs.tickerSpeedMode(this)], 13);
@@ -6514,11 +6882,7 @@ public class MainActivity extends Activity {
         });
         content.addView(tickerSpeedBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         content.addView(muted(Lang.s("النافذة شريط أخبار رفيع وضعيف الشفافية في أعلى الشاشة يمرّ فيه الدعاء أو الآية متحركًا ولا يحجب المشاهدة، وفيه زر إغلاق فقط (وفتح/مشاهدة عند الحاجة).")));
-        content.addView(toggleButton(Lang.s("آيات الأدعية والخير والتفاؤل في النوافذ"), Prefs.verseDuaPopupOn(this), "verse_dua_popup_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         content.addView(toggleButton(Lang.s("النافذة المصغّرة لتتبّع الآية أثناء التصفح"), Prefs.miniPlayerOn(this), "mini_player_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
-        content.addView(toggleButton(Lang.s("تعتيم الشاشة أثناء القراءة والتشغيل"), Prefs.readingDimOn(this), "reading_dim_on"),
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         content.addView(toggleButton(Lang.s("ملء الشاشة لتتبّع الآية"), Prefs.playerFullscreenOn(this), "player_fullscreen_on"),
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
@@ -6530,31 +6894,12 @@ public class MainActivity extends Activity {
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                         Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         {
-            android.text.SpannableStringBuilder legend =
-                    new android.text.SpannableStringBuilder();
-            String[][] items = {
-                {"ghunnah", Lang.s("غنة")},
-                {"ikhafa", Lang.s("إخفاء")},
-                {"iqlab", Lang.s("إقلاب")},
-                {"idgham_ghunnah", Lang.s("إدغام")},
-                {"qalaqah", Lang.s("قلقلة")},
-                {"madda_normal", Lang.s("مد")},
-                {"ham_wasl", Lang.s("همزة وصل/لام شمسية")},
-            };
-            legend.append(Lang.s("دليل ألوان التجويد: "));
-            for (int i = 0; i < items.length; i++) {
-                if (i > 0) legend.append("  •  ");
-                int st = legend.length();
-                legend.append("■ ").append(items[i][1]);
-                legend.setSpan(new android.text.style.ForegroundColorSpan(
-                        Tajweed.colorFor(items[i][0])), st, legend.length(),
-                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            legend.append("\n").append(Lang.s(
-                    "الألوان من مصحف التجويد في Quran.com، وتظهر في القراءة والمشغّل والتتبّع، وتحديد الكلمة الذهبي يبقى مميزًا فوقها."));
-            TextView legendView = muted("");
-            legendView.setText(legend);
-            content.addView(legendView);
+            // v1.10.39: detailed SurahQuran explanation right
+            // beside the on/off option above — every colour,
+            // its rule, the site's example and what it does.
+            content.addView(tajweedLegendView(phoneMode ? 13f : 12.5f, true));
+            content.addView(muted(Lang.s(
+                    "نص الآيات وخطها من مجمع الملك فهد لطباعة المصحف الشريف كما هو حرفًا بحرف، وألوان التجويد ودليلها من مصحف التجويد الملوّن في سورة قرآن، وعلامات مواضع حروفها من Quran.com تُرسم فوق النص دون تغيير حرف منه، وتظهر في القراءة والمشغّل والتتبّع، وتحديد الكلمة الذهبي يبقى مميزًا فوقها.")));
         }
         // v1.10.25 test (Ali): voice-recognition tracking. Mic
         // permission is requested only here, when enabling it.
@@ -6650,12 +6995,61 @@ public class MainActivity extends Activity {
             }
         });
         content.addView(duaIntervalBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
-        content.addView(toggleButton(Lang.s("أدعية حصن المسلم في النافذة المنبثقة"), Prefs.hisnPopupOn(this), "hisn_popup_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        // v1.10.40 (Ali): control every popup type alone —
+        // on/off, appearance time and display duration for
+        // each, saved separately. Defaults equal (every
+        // 40 minutes staggered, 20 seconds) so no type
+        // dominates the rotation.
+        content.addView(heading(Lang.s("التحكم بكل نافذة منبثقة لوحدها")));
+        content.addView(muted(Lang.s("لكل نوع لوحده: تشغيل أو إطفاء، ووقت ظهوره، ومدة ظهوره. الافتراضي متساوٍ حتى لا يطغى نوع على الباقي: كل نوع كل 40 دقيقة بالتناوب ومدة ظهوره 20 ثانية، وتستطيع تغيير أي نوع وحده.")));
+        addPopupTypeControls(content, "ramadan",
+                Lang.s("تذكير رمضان: العد التنازلي وفضل رمضان وأدعيته"),
+                Prefs.ramadanOn(this), "ramadan_popup_on", true);
+        addPopupTypeControls(content, "verse",
+                Lang.s("آيات مختارة تدل على التفاؤل والخير وكل أمور الحياة في النافذة المنبثقة"),
+                Prefs.verseDuaPopupOn(this), "verse_dua_popup_on", true);
+        addPopupTypeControls(content, "dua",
+                Lang.s("أدعية متنوعة في النافذة المنبثقة"),
+                Prefs.duaVariedOn(this), "dua_varied_on", true);
+        addPopupTypeControls(content, "hisn",
+                Lang.s("أدعية حصن المسلم في النافذة المنبثقة"),
+                Prefs.hisnPopupOn(this), "hisn_popup_on", true);
+        addPopupTypeControls(content, "prayer",
+                Lang.s("تذكير الصلاة بالصوت في النافذة المنبثقة"),
+                Prefs.prayerOn(this), "prayer_on", false);
+        {
+            final int[] preMins = {5, 10, 15, 30};
+            final String[] preLabels = new String[preMins.length];
+            for (int i = 0; i < preMins.length; i++)
+                preLabels[i] = Lang.s("قبل الصلاة بـ") + preMins[i] + Lang.s(" دقيقة");
+            int pIdx = 1;
+            for (int i = 0; i < preMins.length; i++)
+                if (preMins[i] == Prefs.prayerPreMin(this)) pIdx = i;
+            final Button preBtn = Ui.button(this,
+                    Lang.s("وقت ظهور تذكير الصلاة: ") + preLabels[pIdx], 13);
+            preBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle(Lang.s("وقت ظهور تذكير الصلاة"))
+                            .setItems(preLabels, new DialogInterface.OnClickListener() {
+                                @Override public void onClick(DialogInterface d, int which) {
+                                    Prefs.setInt(MainActivity.this,
+                                            "prayer_pre_min", preMins[which]);
+                                    preBtn.setText(Lang.s("وقت ظهور تذكير الصلاة: ")
+                                            + preLabels[which]);
+                                    Scheduler.scheduleAll(MainActivity.this);
+                                }
+                            }).show();
+                }
+            });
+            content.addView(preBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                    Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        }
         content.addView(muted(Lang.s("عند التفعيل (الافتراضي) تتناوب أدعية وأذكار حصن المسلم في نافذة الدعاء: ")
                 + Lang.s("ذكر مختلف في كل ظهور بترتيب الكتاب، مع عنوان الباب وزر يفتح الباب والذكر نفسه. ")
-                + Lang.s("الافتراضي: كل 10 دقائق بالتناوب بين الأدعية المتنوعة وحصن المسلم والآيات، ويستطيع المستخدم تبديل الخيارات بنفسه. ")
+                + Lang.s("الافتراضي: كل 10 دقائق بالتناوب المتساوي بين الأدعية المتنوعة وحصن المسلم بالصوت والآيات المختارة وتذكير رمضان، ويستطيع المستخدم تبديل الخيارات بنفسه. ")
                 + Lang.s("عند التعطيل تعود الأدعية القرآنية وأدعية الصلاة المدمجة.")));
+        content.addView(muted(Lang.s("عند التفعيل (الافتراضي) تتناوب في النافذة المنبثقة آيات مختارة تدل على التفاؤل والخير وكل أمور الحياة: فرج ورزق وتوكل وشفاء وشكر وصبر وبر وإحسان، مع الأدعية المتنوعة وحصن المسلم.")));
         final TextView hisnTestStatus = muted("");
         Button hisnTest = Ui.button(this, Lang.s("تجربة نافذة حصن المسلم الآن (مع فحص الصوت)"), 13);
         hisnTest.setOnClickListener(new View.OnClickListener() {
@@ -6687,6 +7081,7 @@ public class MainActivity extends Activity {
                 i.putExtra("body", Lang.s("جارٍ جلب ذكر من حصن المسلم..."));
                 i.putExtra("action", "hisn");
                 i.putExtra("force_hisn", true);
+                i.putExtra("force_show", true); // test only, as above
                 sendBroadcast(i);
             }
         });
@@ -6840,9 +7235,7 @@ public class MainActivity extends Activity {
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
         content.addView(timeRow(Lang.s("وقت أذكار المساء"), "adhkar_evening_h", "adhkar_evening_m",
                 Prefs.adhkarEveningHour(this), Prefs.adhkarEveningMin(this)));
-        content.addView(toggleButton(Lang.s("تنبيه عند دخول وقت الصلاة"), Prefs.prayerOn(this), "prayer_on"),
-                Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
-        content.addView(toggleButton(Lang.s("تذكير قبل الصلاة بـ10 دقائق"), Prefs.prayerPreOn(this), "prayer_pre_on"),
+        content.addView(toggleButton(Lang.s("تذكير قبل الصلاة"), Prefs.prayerPreOn(this), "prayer_pre_on"),
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
         // v1.10.16 (Ali): Makkah adhan + spoken approach, own sound
         // options like Hisn (enable/disable + volume, saved).
@@ -6887,7 +7280,7 @@ public class MainActivity extends Activity {
 
         content.addView(heading(Lang.s("صلاحيات الظهور فوق التطبيقات")));
         boolean overlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
-        content.addView(body(Lang.s("الظهور فوق التطبيقات الأخرى: ") + (overlay ? Lang.s("مسموح") : Lang.s("غير مسموح - ستظهر التنبيهات كنافذة/إشعار بدلًا من بطاقة فوق المشاهدة"))));
+        content.addView(body(Lang.s("الظهور فوق التطبيقات الأخرى: ") + (overlay ? Lang.s("مسموح") : Lang.s("غير مسموح - ستظهر التنبيهات كشريط إشعار أعلى الشاشة بدلًا من الشريط فوق المشاهدة، فعّله من الزر التالي لظهور الشريط نفسه"))));
         if (!overlay) content.addView(muted(Lang.s("لتفعيله: اضغط الزر التالي، ثم فعّل مفتاح «السماح بالظهور فوق التطبيقات الأخرى» لهذا التطبيق، ثم ارجع هنا وستتحدث الحالة تلقائيًا. إن كان المفتاح رماديًا أو رفض الهاتف: افتح إعدادات الهاتف ← التطبيقات ← xconn نور القرآن ← النقاط الثلاث ← السماح بالإعدادات المقيدة إن وجدت، ثم الإعدادات ← التطبيقات ← الوصول الخاص ← الظهور فوق التطبيقات الأخرى ← فعّل التطبيق.")));
         Button overlayBtn = Ui.button(this, Lang.s("فتح إعداد الظهور فوق التطبيقات"), 13);
         overlayBtn.setOnClickListener(new View.OnClickListener() {
@@ -6943,6 +7336,10 @@ public class MainActivity extends Activity {
                 i.putExtra("title", Lang.s("آية اليوم - تجربة"));
                 i.putExtra("body", verse[0] + "\n" + verse[1]);
                 i.putExtra("tts_text", verse[0]);
+                // Test only: show the strip even over the open
+                // app so it can be verified (v1.10.38); scheduled
+                // popups still never appear over the open app.
+                i.putExtra("force_show", true);
                 sendBroadcast(i);
             }
         });
