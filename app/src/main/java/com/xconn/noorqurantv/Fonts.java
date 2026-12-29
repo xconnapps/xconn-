@@ -39,12 +39,18 @@ public final class Fonts {
     }
 
     public static synchronized Typeface quran(Context c) {
-        // v1.10.35 (Ali: rely on a Saudi specialist centre):
-        // Qur'an text and its font are now the King Fahd
-        // Complex (KFGQPC) Hafs v3.0 release, so the text is
-        // rendered with the very font it was published with.
-        if (quran == null) quran = load(c, "fonts/KFGQPC-Hafs-v30.ttf");
+        // v1.10.35: Qur'an TEXT is the King Fahd Complex
+        // (KFGQPC) Hafs v3.0 release, letter for letter.
+        // v1.10.41 (Ali's close photos, Baqarah 4 and 17:
+        // the alif and its madda overlap and marks look
+        // distorted on his receiver): the Complex font's
+        // mark positioning renders badly in the receiver's
+        // older text engine, so ayat are drawn with Amiri
+        // Quran — a mushaf face whose madda and tashkeel
+        // stay clear and separate on real receivers. The
+        // text itself is unchanged, still the Complex's.
         if (quran == null) quran = load(c, "fonts/AmiriQuran-Regular.ttf");
+        if (quran == null) quran = load(c, "fonts/KFGQPC-Hafs-v30.ttf");
         return quran != null ? quran : regular(c);
     }
 

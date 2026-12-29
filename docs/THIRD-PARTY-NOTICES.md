@@ -123,3 +123,30 @@ tajweed colour-span dataset (its tajweed item is the book
 from Quran.com's `uthmani_tajweed` markup, mapped onto the
 Complex's text by alignment in `Tajweed.java`; the markup's own
 spelling is never displayed.
+
+## SurahQuran coloured tajweed mushaf (v1.10.36, re-examined v1.10.42)
+
+The tajweed rule categories, their colour grouping, the colour
+guide, its examples and the meaning of each colour follow the
+coloured tajweed mushaf of SurahQuran:
+https://surahquran.com/mushaf-tajweed-index.html
+(16 rules; hamzat wasl with the silent letter in one colour,
+idgham with and without ghunnah in one colour, madd 'arid its
+own rule), brightened for the black background. The site is
+named and linked in the app's Sources for intellectual-property
+rights. All rights belong to the site.
+
+Re-examined 2026-12-29 at the owner's request ("take the surahs'
+ayat with tajweed colours from here"): each surah page
+(e.g. https://surahquran.com/mushaf-tajweed-2.html) shows the
+ayat of one mushaf page with the rule letters coloured and a
+per-ayah explanation. The site publishes no downloadable or
+machine-readable colour-span dataset and no licence for one,
+its displayed spelling differs in places from the King Fahd
+Complex text shown in the app, and copying the coloured spans
+of all 604 mushaf pages would mean bulk-scraping the whole
+site. So the letter positions still come from Quran.com's
+`uthmani_tajweed` markup mapped onto the Complex text without
+changing a letter, while the colours, grouping, guide, examples
+and meanings are SurahQuran's. This limit is stated in the app's
+Sources.

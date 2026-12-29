@@ -993,6 +993,7 @@ public class MainActivity extends Activity {
                     FrameLayout.LayoutParams.MATCH_PARENT));
             // Controls: auto-hide after 4s, any key/touch shows them.
             playerFsControls = Ui.row(this);
+            playerFsControls.setBaselineAligned(false);
             playerFsControls.setGravity(Gravity.CENTER);
             playerFsControls.setBackgroundColor(Color.argb(190, 4, 4, 4));
             playerFsControls.setPadding(Ui.dp(this, 10), Ui.dp(this, 6),
@@ -1023,9 +1024,10 @@ public class MainActivity extends Activity {
             // colours option is): it is in the player control
             // row, and now also here in fullscreen controls.
             final Button fsTajweed = Ui.playerButton(this,
-                    Lang.s("ألوان التجويد") + "\n"
+                    Lang.s("ألوان التجويد") + ": "
                             + (Prefs.tajweedOn(this)
                                     ? Lang.s("مفعّل") : Lang.s("معطّل")), 11);
+            fsTajweed.setSingleLine(true);
             fsTajweed.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     Prefs.setBool(MainActivity.this, "tajweed_on",
@@ -1040,11 +1042,14 @@ public class MainActivity extends Activity {
             exit.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { exitPlayerFullscreen(); }
             });
-            playerFsControls.addView(prev, Ui.weightLp(1, Ui.dp(this, 3)));
-            playerFsControls.addView(playerFsPlayBtn, Ui.weightLp(1, Ui.dp(this, 3)));
-            playerFsControls.addView(next, Ui.weightLp(1, Ui.dp(this, 3)));
-            playerFsControls.addView(fsTajweed, Ui.weightLp(1, Ui.dp(this, 3)));
-            playerFsControls.addView(exit, Ui.weightLp(1, Ui.dp(this, 3)));
+            Button[] fsRow = {prev, playerFsPlayBtn, next, fsTajweed, exit};
+            for (Button b : fsRow) {
+                LinearLayout.LayoutParams blp = Ui.weightLp(1, Ui.dp(this, 3));
+                blp.height = Ui.dp(this, phoneMode ? 48 : 40);
+                b.setLayoutParams(blp);
+                b.setSingleLine(true);
+                playerFsControls.addView(b);
+            }
             // v1.10.27: fullscreen focus trapped in its controls;
             // UP/DOWN stay, left/right walk the row — never the
             // hidden buttons behind the overlay.
@@ -1666,51 +1671,80 @@ public class MainActivity extends Activity {
     }
     private TextView body(String s) { return Ui.text(this, s, phoneMode ? 14 : 13, Ui.TEXT, false); }
     private TextView muted(String s) { return Ui.text(this, s, phoneMode ? 12.5f : 11.5f, Ui.MUTED, false); }
-    /** v1.10.36 (Ali: adopt SurahQuran's tajweed site and put
-     *  the colour guide under the ayah box, taken from the
-     *  site): the 16 rules of its guide, each ■ in its colour
-     *  with its Arabic name (Arabic in every UI language).
-     *  Compact = names only, small and centred under the ayah;
-     *  detailed = name + what the colour means, for Settings.
-     *  Built once per screen, never during playback. */
-    private TextView tajweedLegendView(float sp, boolean detailed) {
-        SpannableStringBuilder legend = new SpannableStringBuilder();
-        // v1.10.39 (Ali: a detailed tajweed explanation in
-        // Settings beside the on/off option — every colour,
-        // its rule and what it does, taken from SurahQuran):
-        // detailed = colour + Arabic rule name + the site's
-        // example + when the rule occurs and how it is
-        // pronounced, in three languages with the rule names
-        // kept Arabic. The tiny in-box legend stays
-        // name-only with no explanation, as he ordered.
-        legend.append(Lang.s(detailed
-                ? "شرح تفصيلي لكل لون وحكمه وماذا يعمل، من مصحف التجويد الملوّن في سورة قرآن:"
-                : "دليل ألوان التجويد: "));
-        for (int i = 0; i < Tajweed.LEGEND.length; i++) {
-            String[] item = Tajweed.LEGEND[i];
-            if (detailed) legend.append("\n\n");
-            else if (i > 0) legend.append("  •  ");
-            int st = legend.length();
-            legend.append("■ ").append(item[1]);
-            legend.setSpan(new ForegroundColorSpan(
-                    Tajweed.colorFor(item[0])), st, legend.length(),
-                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-            if (detailed && item.length > 4) {
-                legend.append(" — ").append(Lang.s("مثال"))
-                        .append(": ").append(item[3])
-                        .append("\n").append(Lang.s(item[4]));
-            } else if (detailed) {
-                legend.append(" — ").append(Lang.s(item[2]));
+    /** v1.10.42 (Ali: the tajweed explanation in Settings
+     *  looks bad and very big, taking much of the page — put
+     *  it like the tiny colour guide, with detail): the 16
+     *  SurahQuran rules as a compact two-column grid of small
+     *  coordinated cells, each cell the coloured square, the
+     *  Arabic rule name, the site's example and the detailed
+     *  meaning (when the rule occurs, how it is pronounced
+     *  and its measure) in small type with tight spacing —
+     *  the same detail as before without the long paragraphs
+     *  and blank lines that filled the Settings page. Rule
+     *  names stay Arabic in every UI language; meanings are
+     *  translated. Built once per screen, never during
+     *  playback, not focusable. */
+    private View tajweedLegendDetailed() {
+        LinearLayout box = Ui.column(this);
+        box.setFocusable(false);
+        TextView title = Ui.text(this, Lang.s(
+                "شرح تفصيلي لكل لون وحكمه وماذا يعمل، من مصحف التجويد الملوّن في سورة قرآن:"),
+                phoneMode ? 11f : 10.5f, Ui.GOLD, true);
+        title.setFocusable(false);
+        title.setPadding(Ui.dp(this, 4), Ui.dp(this, 2),
+                Ui.dp(this, 4), Ui.dp(this, 3));
+        box.addView(title);
+        int cols = 2;
+        for (int r = 0; r < Tajweed.LEGEND.length / cols; r++) {
+            LinearLayout row = Ui.row(this);
+            row.setBaselineAligned(false);
+            for (int c = 0; c < cols; c++) {
+                String[] item = Tajweed.LEGEND[r * cols + c];
+                SpannableStringBuilder cell = new SpannableStringBuilder();
+                cell.append("\u25a0 ");
+                cell.setSpan(new ForegroundColorSpan(
+                        Tajweed.colorFor(item[0])), 0, 1,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                int nameSt = cell.length();
+                cell.append(item[1]);
+                cell.setSpan(new StyleSpan(Typeface.BOLD),
+                        nameSt, cell.length(),
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                cell.setSpan(new RelativeSizeSpan(1.12f),
+                        nameSt, cell.length(),
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                int exSt = cell.length();
+                cell.append("  —  ").append(Lang.s("مثال"))
+                        .append(": ").append(item[3]);
+                cell.setSpan(new ForegroundColorSpan(Ui.GOLD),
+                        exSt, cell.length(),
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                cell.append("\n");
+                int meanSt = cell.length();
+                cell.append(Lang.s(item[2]));
+                cell.setSpan(new ForegroundColorSpan(Ui.MUTED),
+                        meanSt, cell.length(),
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                TextView tv = Ui.text(this, "",
+                        phoneMode ? 10.5f : 10f, Ui.TEXT, false);
+                tv.setText(cell);
+                tv.setFocusable(false);
+                tv.setLineSpacing(0, 1.02f);
+                tv.setBackgroundResource(R.drawable.card_bg);
+                tv.setPadding(Ui.dp(this, 8), Ui.dp(this, 4),
+                        Ui.dp(this, 8), Ui.dp(this, 4));
+                LinearLayout.LayoutParams lp =
+                        new LinearLayout.LayoutParams(0,
+                                LinearLayout.LayoutParams.WRAP_CONTENT, 1);
+                int m = Ui.dp(this, 2);
+                lp.setMargins(m, m, m, m);
+                row.addView(tv, lp);
             }
+            box.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
         }
-        TextView tv = Ui.text(this, "", sp,
-                detailed ? Ui.TEXT : Ui.MUTED, false);
-        tv.setText(legend);
-        tv.setGravity(detailed ? Gravity.START : Gravity.CENTER);
-        tv.setLineSpacing(0, detailed ? 1.35f : 1.25f);
-        tv.setPadding(Ui.dp(this, 6), Ui.dp(this, 3),
-                Ui.dp(this, 6), Ui.dp(this, 2));
-        return tv;
+        return box;
     }
     /** v1.10.37 (Ali saw the 1.10.36 preview: delete the
      *  explanation, each colour and its name only, very
@@ -1725,44 +1759,47 @@ public class MainActivity extends Activity {
      *  audio, buttons, tracking and the yellow highlight
      *  are untouched. */
     private View tajweedLegendTiny() {
+        // v1.10.41 (Ali's device photo): the GridLayout legend
+        // was effectively invisible on his receiver — 7.5sp
+        // text coloured whole in dark rule colours on black.
+        // Plain rows of weighted cells with an explicit
+        // height instead: only the square carries the rule
+        // colour, the name stays ivory and readable, centred
+        // at the bottom of the rectangle clear of the corner
+        // mandalas (8 x 2 on TV, 4 x 4 on phone).
         int cols = phoneMode ? 4 : 8;
-        GridLayout grid = new GridLayout(this);
-        grid.setColumnCount(cols);
-        grid.setAlignmentMode(GridLayout.ALIGN_BOUNDS);
-        grid.setUseDefaultMargins(false);
-        grid.setFocusable(false);
-        grid.setLayoutDirection(Lang.rtl(this)
-                ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
-        // v1.10.40 (Ali): pull the tiny legend in from the
-        // sides so it sits centred at the bottom of the
-        // rectangle, clear of the corner mandala shapes.
-        int sidePad = Ui.dp(this, phoneMode ? 30 : 64);
-        grid.setPadding(sidePad, Ui.dp(this, 1),
-                sidePad, Ui.dp(this, 1));
-        for (int i = 0; i < Tajweed.LEGEND.length; i++) {
-            String[] item = Tajweed.LEGEND[i];
-            SpannableStringBuilder cell = new SpannableStringBuilder();
-            cell.append("\u25a0 ").append(item[1]);
-            cell.setSpan(new ForegroundColorSpan(
-                    Tajweed.colorFor(item[0])), 0, cell.length(),
-                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
-            TextView tv = Ui.text(this, "", phoneMode ? 7f : 7.5f,
-                    Ui.MUTED, true);
-            tv.setText(cell);
-            tv.setGravity(Gravity.CENTER);
-            tv.setSingleLine(true);
-            tv.setFocusable(false);
-            tv.setLineSpacing(0, 1f);
-            tv.setPadding(Ui.dp(this, 1), 0, Ui.dp(this, 1), 0);
-            GridLayout.LayoutParams lp = new GridLayout.LayoutParams(
-                    GridLayout.spec(i / cols),
-                    GridLayout.spec(i % cols, 1f));
-            lp.width = 0;
-            lp.height = GridLayout.LayoutParams.WRAP_CONTENT;
-            lp.setMargins(0, 0, 0, 0);
-            grid.addView(tv, lp);
+        LinearLayout box = Ui.column(this);
+        box.setFocusable(false);
+        int sidePad = Ui.dp(this, phoneMode ? 26 : 58);
+        box.setPadding(sidePad, Ui.dp(this, 2), sidePad, Ui.dp(this, 3));
+        for (int r = 0; r < Tajweed.LEGEND.length / cols; r++) {
+            LinearLayout row = Ui.row(this);
+            row.setBaselineAligned(false);
+            row.setGravity(Gravity.CENTER);
+            for (int c = 0; c < cols; c++) {
+                String[] item = Tajweed.LEGEND[r * cols + c];
+                SpannableStringBuilder cell = new SpannableStringBuilder();
+                cell.append("\u25a0 ").append(item[1]);
+                cell.setSpan(new ForegroundColorSpan(
+                        Tajweed.colorFor(item[0])), 0, 1,
+                        Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+                TextView tv = Ui.text(this, "",
+                        phoneMode ? 8f : 8.5f, Ui.TEXT, true);
+                tv.setText(cell);
+                tv.setGravity(Gravity.CENTER);
+                tv.setSingleLine(true);
+                tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                tv.setFocusable(false);
+                tv.setLineSpacing(0, 1f);
+                tv.setPadding(Ui.dp(this, 1), 0, Ui.dp(this, 1), 0);
+                row.addView(tv, new LinearLayout.LayoutParams(
+                        0, Ui.dp(this, phoneMode ? 15 : 17), 1));
+            }
+            box.addView(row, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
         }
-        return grid;
+        return box;
     }
     /** Shape-2 frame (corner mandalas + triangle bands) for ayah/dua rectangles. */
     private void ornament2(LinearLayout panel) {
@@ -2262,7 +2299,22 @@ public class MainActivity extends Activity {
             }
         });
         if (readingFullscreen) fsBtn.setText(Lang.s("خروج من ملء الشاشة"));
-        Button[] ctrls = {listen, choose, fav, fontMinus, fontPlus, fsBtn};
+        // v1.10.43 (Ali: this is the mujawwad Qur'an page, take
+        // the ayat from it): SurahQuran's terms forbid copying
+        // large sections of the site into another app and
+        // automated bulk scraping, but welcome links. So this
+        // button opens that surah's own coloured tajweed
+        // mushaf page on the site itself; nothing is copied
+        // into the app. Embedding its ayat/colour spans
+        // needs the site's written permission (contact page).
+        Button mujawwad = Ui.button(this, Lang.s("المصحف المجوّد"), 12);
+        mujawwad.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                openUrl("https://surahquran.com/mushaf-tajweed-"
+                        + surah + ".html");
+            }
+        });
+        Button[] ctrls = {listen, choose, fav, fontMinus, fontPlus, fsBtn, mujawwad};
         if (phoneMode) {
             LinearLayout row2 = Ui.row(this);
             for (int i = 0; i < ctrls.length; i++)
@@ -2586,7 +2638,17 @@ public class MainActivity extends Activity {
                 phoneMode ? 14 : 13, Ui.GOLD, true);
         reciterTop.setGravity(Gravity.CENTER);
         reciterTop.setSingleLine(true);
-        panel.addView(reciterTop);
+        reciterTop.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        // v1.10.41 (Ali's device photo): the reciter line sat
+        // ON the panel's top ornament band and the writing
+        // tangled with it. Clear space above it puts the
+        // name below the band, fully readable.
+        LinearLayout.LayoutParams recLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        recLp.setMargins(Ui.dp(this, 24), Ui.dp(this, phoneMode ? 8 : 13),
+                Ui.dp(this, 24), Ui.dp(this, 2));
+        panel.addView(reciterTop, recLp);
         if (phoneMode) {
             TextView surahTop = Ui.text(this, Lang.s("سورة ") + Lang.surahName(surah), 17, Ui.TEXT, true);
             surahTop.setGravity(Gravity.CENTER);
@@ -2610,6 +2672,12 @@ public class MainActivity extends Activity {
         panel.addView(timeLabel);
 
         LinearLayout row = Ui.row(this);
+        // v1.10.41 (Ali: the tajweed button drops below the
+        // row): LinearLayout aligns children by text baseline
+        // by default, so the two-line tajweed button was
+        // pushed down out of line. Baseline alignment off =
+        // every rectangle on the same line, same height.
+        row.setBaselineAligned(false);
         Button prev = Ui.playerButton(this, Lang.t(this, "prev_surah"), phoneMode ? 12 : 10);
         prev.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { Player.savePosition(MainActivity.this); Player.previous(MainActivity.this); } });
         playButton = Ui.playerButton(this, Player.isPreparing() ? Lang.t(this, "loading") : (Player.isPlaying() ? Lang.t(this, "pause") : Lang.t(this, "play")), phoneMode ? 14 : 11);
@@ -2640,6 +2708,7 @@ public class MainActivity extends Activity {
             row.setLayoutParams(prLp);
             panel.addView(row);
             LinearLayout row2 = Ui.row(this);
+            row2.setBaselineAligned(false);
             row2.addView(read, Ui.weightLp(1, Ui.dp(this, 3)));
             row2.addView(fav, Ui.weightLp(1, Ui.dp(this, 3)));
             LinearLayout.LayoutParams pr2Lp = new LinearLayout.LayoutParams(
@@ -2655,6 +2724,7 @@ public class MainActivity extends Activity {
         }
 
         LinearLayout row2 = Ui.row(this);
+        row2.setBaselineAligned(false);
         final Button fsBtn = Ui.playerButton(this, Lang.s("ملء الشاشة") + ": "
                 + (Prefs.playerFullscreenOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")), phoneMode ? 12 : 10);
         fsBtn.setOnClickListener(new View.OnClickListener() {
@@ -2677,12 +2747,15 @@ public class MainActivity extends Activity {
         // control row above the ayah box — now wider and on
         // two clear lines so it cannot be missed, reachable
         // by remote left/right like every other control.
+        // v1.10.41: one line like every other rectangle
+        // ("ألوان التجويد: مفعّل"), never two lines dropping
+        // below the row or taller than its neighbours.
         final Button tajweedBtn = Ui.playerButton(this,
-                Lang.s("ألوان التجويد") + "\n"
+                Lang.s("ألوان التجويد") + ": "
                         + (Prefs.tajweedOn(this) ? Lang.s("مفعّل") : Lang.s("معطّل")),
-                phoneMode ? 12 : 10);
-        tajweedBtn.setSingleLine(false);
-        tajweedBtn.setMaxLines(2);
+                phoneMode ? 12 : 9.5f);
+        tajweedBtn.setSingleLine(true);
+        tajweedBtn.setEllipsize(android.text.TextUtils.TruncateAt.END);
         tajweedBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Prefs.setBool(MainActivity.this, "tajweed_on",
@@ -2723,13 +2796,14 @@ public class MainActivity extends Activity {
             row.addView(fav, Ui.weightLp(1, Ui.dp(this, 2)));
             Button[] tvBtns = {prev, playButton, next, read, fsBtn, tajweedBtn, fav};
             for (Button b : tvBtns) {
-                b.setMinHeight(Ui.dp(this, 42));
-                b.setMinimumHeight(Ui.dp(this, 42));
+                b.setMinHeight(Ui.dp(this, 40));
+                b.setMinimumHeight(Ui.dp(this, 40));
                 LinearLayout.LayoutParams blp = Ui.weightLp(1, Ui.dp(this, 2));
-                blp.height = Ui.dp(this, 42);
+                blp.height = Ui.dp(this, 40);
                 b.setLayoutParams(blp);
                 b.setPadding(Ui.dp(this, 2), Ui.dp(this, 1), Ui.dp(this, 2), Ui.dp(this, 1));
-                if (b != tajweedBtn) b.setSingleLine(true);
+                b.setSingleLine(true);
+                b.setEllipsize(android.text.TextUtils.TruncateAt.END);
             }
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -2761,6 +2835,19 @@ public class MainActivity extends Activity {
             lightProgress.setNextFocusUpId(lightProgress.getId());
             lightProgress.setNextFocusDownId(playButton.getId());
         }
+        if (phoneMode) {
+            Button[] phBtns = {prev, playButton, next, read, fav, fsBtn, tajweedBtn};
+            for (Button b : phBtns) {
+                LinearLayout.LayoutParams blp =
+                        (LinearLayout.LayoutParams) b.getLayoutParams();
+                if (blp != null) {
+                    blp.height = Ui.dp(this, 48);
+                    b.setLayoutParams(blp);
+                }
+                b.setSingleLine(true);
+                b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            }
+        }
         // v1.10.16 (Ali, receiver photo): no retry button and no
         // technical error text in the player UI (log only); the
         // freed height goes to the ayah/tracking box below.
@@ -2777,7 +2864,7 @@ public class MainActivity extends Activity {
         audioStatus.setVisibility(Player.isPreparing() ? View.VISIBLE : View.INVISIBLE);
         panel.addView(audioStatus, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                Ui.dp(this, phoneMode ? 20 : 18)));
+                Ui.dp(this, phoneMode ? 18 : 15)));
         trackStatus = muted(Lang.s("جارٍ تحميل نص السورة..."));
         trackStatus.setGravity(Gravity.CENTER);
         trackStatus.setSingleLine(true);
@@ -2785,7 +2872,7 @@ public class MainActivity extends Activity {
         trackStatus.setVisibility(View.INVISIBLE);
         panel.addView(trackStatus, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                Ui.dp(this, phoneMode ? 20 : 18)));
+                Ui.dp(this, phoneMode ? 18 : 15)));
         // v1.10.38 (Ali: restore the old design — why did you
         // change the whole shape?): the ayah box is back to
         // the old design as in his photo before the v1.10.36/
@@ -2803,6 +2890,12 @@ public class MainActivity extends Activity {
         ayahCol.addView(trackAyahLabel);
         trackScroll = new ScrollView(this);
         trackScroll.setFocusable(false);
+        // v1.10.41 (Ali's device photo): a short ayah sat at
+        // the very top of a tall box with a vast empty space
+        // under it. The writing now sits in the middle of
+        // its area, so the rectangle looks balanced whatever
+        // the ayah length; long ayahs still shrink to fit.
+        trackScroll.setFillViewport(true);
         trackText = Ui.text(this, "", phoneMode ? 19 : 18,
                 Prefs.tajweedOn(this) ? Ui.TEXT : Color.WHITE, false);
         Fonts.applyQuran(trackText);
@@ -2837,13 +2930,27 @@ public class MainActivity extends Activity {
             // the leftover page height as quiet space below.
             // Long ayahs still shrink their type to fit
             // inside it; the page never scrolls.
-            int ayahH = Math.min(Ui.dp(this, phoneMode ? 330 : 300),
-                    (int) (getResources().getDisplayMetrics().heightPixels * 0.52f));
-            ayahH = Math.max(ayahH, Ui.dp(this, 180));
+            // v1.10.41: the old cap mixed pixels with dp
+            // (52% of heightPixels compared against 300dp),
+            // so on Ali's receiver the box came out far
+            // taller than the preview promised. Height is
+            // now a true share of the screen height in dp,
+            // and the leftover page height is split evenly
+            // above and below the rectangle instead of one
+            // dead band under it.
+            float density = getResources().getDisplayMetrics().density;
+            float screenHdp = getResources().getDisplayMetrics().heightPixels
+                    / Math.max(0.5f, density);
+            int ayahHdp = phoneMode
+                    ? Math.round(Math.min(340f, Math.max(230f, screenHdp * 0.42f)))
+                    : Math.round(Math.min(238f, Math.max(172f, screenHdp * 0.44f)));
+            View spacerTop = new View(this);
+            panel.addView(spacerTop, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
             LinearLayout.LayoutParams afLp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, ayahH);
-            afLp.setMargins(rectInset, Ui.dp(this, 6),
-                    rectInset, Ui.dp(this, 8));
+                    LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, ayahHdp));
+            afLp.setMargins(rectInset, Ui.dp(this, 4),
+                    rectInset, Ui.dp(this, 4));
             panel.addView(ayahCol, afLp);
             View spacer = new View(this);
             panel.addView(spacer, new LinearLayout.LayoutParams(
@@ -5470,8 +5577,8 @@ public class MainActivity extends Activity {
 
     private void screenSources() {
         content.addView(heading(Lang.s("المصادر")));
-        content.addView(body(Lang.s("يجمع التطبيق المحتوى في فهرس موحّد دون نسخ المواقع أو إعادة استضافة الصوتيات. قائمة القرّاء من السبيل وسورة قرآن، وMP3Quran هو مصدر التتبّع الأساسي: توقيتات الآيات والكلمات منه، ويُشغَّل ملفه نفسه أولًا عند وجود توقيتات له حتى يطابق التتبّع المسموع، والسبيل وسورة قرآن بديلان للصوت والتتبّع لمن لا توقيتات له عند MP3Quran، ونص الآيات وخطها من مجمع الملك فهد لطباعة المصحف الشريف (المدينة المنورة)، وبحث الآيات من Quran.com، وألوان التجويد ودليلها من مصحف التجويد الملوّن في سورة قرآن، وعلامات مواضع حروفها من Quran.com، والأذكار والأدعية من حصن المسلم. جميع الحقوق محفوظة لأصحابها، والروابط أدناه للمصادر المستخدمة فعلًا.")
-                + " " + Lang.s("نص الآيات وخطها من مجمع الملك فهد لطباعة المصحف الشريف كما هو حرفًا بحرف، وألوان التجويد ودليلها من مصحف التجويد الملوّن في سورة قرآن، وعلامات مواضع حروفها من Quran.com تُرسم فوق النص دون تغيير حرف منه، وتظهر في القراءة والمشغّل والتتبّع، وتحديد الكلمة الذهبي يبقى مميزًا فوقها.")));
+        content.addView(body(Lang.s("يجمع التطبيق المحتوى في فهرس موحّد دون نسخ المواقع أو إعادة استضافة الصوتيات. قائمة القرّاء من السبيل وسورة قرآن، وMP3Quran هو مصدر التتبّع الأساسي: توقيتات الآيات والكلمات منه، ويُشغَّل ملفه نفسه أولًا عند وجود توقيتات له حتى يطابق التتبّع المسموع، والسبيل وسورة قرآن بديلان للصوت والتتبّع لمن لا توقيتات له عند MP3Quran، ونص الآيات من مجمع الملك فهد لطباعة المصحف الشريف (المدينة المنورة) حرفًا بحرف مرسومًا بخط أميري القرآني، وبحث الآيات من Quran.com، وألوان التجويد ودليلها من مصحف التجويد الملوّن في سورة قرآن، وعلامات مواضع حروفها من Quran.com، والأذكار والأدعية من حصن المسلم. جميع الحقوق محفوظة لأصحابها، والروابط أدناه للمصادر المستخدمة فعلًا.")
+                + " " + Lang.s("نص الآيات من مجمع الملك فهد لطباعة المصحف الشريف كما هو حرفًا بحرف، ويُرسم بخط أميري القرآني لوضوح العلامات على الرسيفرات، وألوان التجويد ودليلها من مصحف التجويد الملوّن في سورة قرآن، وعلامات مواضع حروفها من Quran.com تُرسم فوق النص دون تغيير حرف منه، وتظهر في القراءة والمشغّل والتتبّع، وتحديد الكلمة الذهبي يبقى مميزًا فوقها.")));
         String[][] sources = {
             {Lang.s("مجمع الملك فهد لطباعة المصحف الشريف - نص القرآن وخطه (رواية حفص)"), "https://qurancomplex.gov.sa/quran-developer-platform"},
             {Lang.s("السبيل - Assabile (585 قارئًا)"), "https://ar.assabile.com/quran"},
@@ -5500,6 +5607,7 @@ public class MainActivity extends Activity {
                 + "https://commons.wikimedia.org/wiki/File:Adhan,_Great_Mosque_of_Mecca_-_Jan_21,_2013.webm"
                 + " - https://creativecommons.org/licenses/by/3.0/"));
         content.addView(muted(Lang.s("تشغيل القرآن والتتبّع: MP3Quran مصدر التتبّع الأساسي، فعند وجود توقيتات آيات وكلمات عنده لنفس القارئ والرواية والأسلوب يُشغَّل ملفه نفسه أولًا وتتبّعه هو الأساسي، فإن تعذّر انتقل المشغّل إلى السبيل ثم سورة قرآن لنفس القارئ والسورة، وتتبّع السبيل أو التقديري لمن لا توقيتات له عند MP3Quran. قائمة القرّاء مدمجة من السبيل وسورة قرآن دون تكرار. تنبيه: روابط سورة قرآن الصوتية تحوّل إلى خوادم خارجية عند التشغيل، فهي ليست استضافة مباشرة خاصة بالموقع. جميع حقوق التلاوات والتوقيتات محفوظة لأصحابها ومصادرها.")));
+        content.addView(muted(Lang.s("زر «المصحف المجوّد» في صفحة قراءة كل سورة يفتح صفحة السورة نفسها في مصحف التجويد الملوّن بموقع سورة قرآن، لأن شروط الموقع ترحّب بالروابط وتمنع نسخ أقسامه الكبيرة إلى تطبيق آخر والسحب الآلي المكثف؛ فلا تُنسخ آياته الملوّنة داخل التطبيق إلا بإذن كتابي من الموقع.")));
         content.addView(muted(Lang.s("إذا لم يوجد متصفح في الرسيفر، افتح الرابط من هاتفك أو حاسوبك.")));
     }
     private void openUrl(String url) {
@@ -6894,12 +7002,19 @@ public class MainActivity extends Activity {
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
                         Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         {
-            // v1.10.39: detailed SurahQuran explanation right
-            // beside the on/off option above — every colour,
-            // its rule, the site's example and what it does.
-            content.addView(tajweedLegendView(phoneMode ? 13f : 12.5f, true));
-            content.addView(muted(Lang.s(
-                    "نص الآيات وخطها من مجمع الملك فهد لطباعة المصحف الشريف كما هو حرفًا بحرف، وألوان التجويد ودليلها من مصحف التجويد الملوّن في سورة قرآن، وعلامات مواضع حروفها من Quran.com تُرسم فوق النص دون تغيير حرف منه، وتظهر في القراءة والمشغّل والتتبّع، وتحديد الكلمة الذهبي يبقى مميزًا فوقها.")));
+            // v1.10.39 detailed explanation beside the on/off
+            // option; v1.10.42 (Ali: it looked bad and very big
+            // in Settings, taking much of the page) compact
+            // two-column grid like the tiny colour guide, with
+            // the detail kept, and the source note small too.
+            content.addView(tajweedLegendDetailed());
+            TextView tajweedSource = Ui.text(this, Lang.s(
+                    "نص الآيات من مجمع الملك فهد لطباعة المصحف الشريف كما هو حرفًا بحرف، ويُرسم بخط أميري القرآني لوضوح العلامات على الرسيفرات، وألوان التجويد ودليلها من مصحف التجويد الملوّن في سورة قرآن، وعلامات مواضع حروفها من Quran.com تُرسم فوق النص دون تغيير حرف منه، وتظهر في القراءة والمشغّل والتتبّع، وتحديد الكلمة الذهبي يبقى مميزًا فوقها."),
+                    phoneMode ? 10.5f : 10f, Ui.MUTED, false);
+            tajweedSource.setFocusable(false);
+            tajweedSource.setPadding(Ui.dp(this, 4), Ui.dp(this, 2),
+                    Ui.dp(this, 4), Ui.dp(this, 2));
+            content.addView(tajweedSource);
         }
         // v1.10.25 test (Ali): voice-recognition tracking. Mic
         // permission is requested only here, when enabling it.

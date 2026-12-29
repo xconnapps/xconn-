@@ -44,6 +44,18 @@ import android.text.style.ForegroundColorSpan;
  * black background and kept distinct from the gold word
  * highlight, which stays clearly visible over them.
  *
+ * v1.10.42 (Ali: take the surahs' ayat with tajweed colours
+ * from surahquran.com): re-examined its surah pages — each
+ * shows one mushaf page's ayat with rule letters coloured
+ * plus a per-ayah explanation, but the site publishes no
+ * downloadable/machine-readable colour-span dataset and no
+ * licence for one, its spelling differs in places from the
+ * Complex text, and taking every span would mean bulk-
+ * scraping all 604 mushaf pages. So colours, grouping,
+ * guide, examples and meanings are SurahQuran's (named and
+ * linked in Sources), letter positions remain Quran.com's
+ * markup mapped onto the Complex text, letter for letter.
+ *
  * v1.10.38 (Ali: make the colours for the letters, not
  * whole words): the source markup wraps two or three
  * letters for several rules (the noon AND the letter after
@@ -67,20 +79,20 @@ public final class Tajweed {
         switch (cls) {
             case "ham_wasl":
             case "slnt": return Color.parseColor("#CFD8DC");          // silent grey
-            case "laam_shamsiyah": return Color.parseColor("#90A4AE"); // darker grey
+            case "laam_shamsiyah": return Color.parseColor("#B0BEC5"); // darker grey
             case "madda_normal": return Color.parseColor("#90CAF9");   // light blue
-            case "madda_arid": return Color.parseColor("#42A5F5");     // blue
-            case "madda_permissible": return Color.parseColor("#7986CB"); // indigo
-            case "madda_obligatory": return Color.parseColor("#9575CD");  // violet
+            case "madda_arid": return Color.parseColor("#64B5F6");     // blue
+            case "madda_permissible": return Color.parseColor("#9FA8DA"); // indigo
+            case "madda_obligatory": return Color.parseColor("#B39DDB");  // violet
             case "madda_necessary": return Color.parseColor("#F06292");   // pink
-            case "ghunnah": return Color.parseColor("#FF8A65");       // orange
+            case "ghunnah": return Color.parseColor("#FFAB40");       // orange
             case "idgham_ghunnah":
             case "idgham_wo_ghunnah":
             case "idgham_mutajanisayn":
-            case "idgham_mutaqaribayn": return Color.parseColor("#81C784"); // green
-            case "idgham_shafawi": return Color.parseColor("#4DB6AC"); // teal
-            case "ikhafa": return Color.parseColor("#BA68C8");         // purple
-            case "ikhafa_shafawi": return Color.parseColor("#CE93D8"); // light purple
+            case "idgham_mutaqaribayn": return Color.parseColor("#69F0AE"); // green
+            case "idgham_shafawi": return Color.parseColor("#4DD0E1"); // teal
+            case "ikhafa": return Color.parseColor("#EA80FC");         // purple
+            case "ikhafa_shafawi": return Color.parseColor("#F48FB1"); // light purple
             case "iqlab": return Color.parseColor("#26C6DA");          // cyan
             case "qalaqah": return Color.parseColor("#FF5252");        // red
             default: return 0;
@@ -170,6 +182,7 @@ public final class Tajweed {
                     int color = colorFor(cls);
                     if (color != 0 && sb.length() > start) {
                         int[] ls = letterSpan(sb, start, sb.length(), cls);
+                        ls = clusterSpan(sb, ls[0], ls[1]);
                         sb.setSpan(new ForegroundColorSpan(color),
                                 ls[0], ls[1],
                                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -186,6 +199,32 @@ public final class Tajweed {
         }
     }
 
+
+
+    /** v1.10.41 (Ali's close photo, Baqarah 17: the alif and
+     *  its madda overlap, marks distorted, colours partial):
+     *  a colour-span boundary inside a grapheme cluster —
+     *  between a letter and its combining mark, e.g. the
+     *  alif of \u0623\u0636\u064e\u0627\u0653\u0621\u064e\u062a\u0652 where the source
+     *  segment ends before the madda sign — makes Android
+     *  shape the two halves separately, so the mark lands
+     *  on the letter and only part of it is coloured. Every
+     *  colour span is therefore widened to the whole
+     *  cluster: following combining marks are included, and
+     *  a span starting on a mark (tanwin) takes its carrier
+     *  letter too. Still one letter, never the whole word,
+     *  and the text itself is never touched. */
+    static int[] clusterSpan(CharSequence text, int start, int end) {
+        int n = text.length();
+        start = Math.max(0, Math.min(start, n));
+        end = Math.max(start, Math.min(end, n));
+        while (start > 0 && isMark(text.charAt(start))
+                && text.charAt(start - 1) != ' ')
+            start--;
+        while (end < n && isMark(text.charAt(end)))
+            end++;
+        return new int[]{start, end};
+    }
 
     /** One markup segment: text + tajweed class ("" = uncoloured). */
     private static void parseSegments(String markup, String cls,
@@ -326,6 +365,7 @@ public final class Tajweed {
                         // tanwin + next word) to the one letter
                         // the rule belongs to, with its marks.
                         int[] ls = letterSpan(plainText, start, end, cls);
+                        ls = clusterSpan(plainText, ls[0], ls[1]);
                         sb.setSpan(new ForegroundColorSpan(color),
                                 base + ls[0], base + ls[1],
                                 Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
