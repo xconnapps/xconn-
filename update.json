@@ -1,14 +1,14 @@
 {
-  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.54/XconnNoorQuranTV.apk",
-  "versionCode": 68,
-  "versionName": "1.10.54",
+  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.55/XconnNoorQuranTV.apk",
+  "versionCode": 69,
+  "versionName": "1.10.55",
   "mandatory": false,
-  "releaseDate": "2026-12-29",
-  "sha256": "ec309ef3778e386e5b101b55d43bc36105f907898eb554137d3909bf7cf8e897",
-  "notesAr": "إصدار رسمي اختياري 1.10.54: إصلاح وصول المؤشر بالريموت إلى زر خلفية ملء الشاشة وتغيير الصورة/الفيديو فورًا، وملء الشاشة بضغطة واحدة.",
-  "notesEn": "Official optional release 1.10.54: remote focus reaches the fullscreen background button and switches image/video at once; one-press fullscreen.",
-  "notesFr": "Version officielle facultative 1.10.54 : le curseur atteint le bouton de fond plein écran et change image/vidéo aussitôt ; plein écran en une pression.",
-  "changelogAr": "إصدار رسمي اختياري 1.10.54: إصلاح وصول المؤشر بالريموت إلى زر خلفية ملء الشاشة وتغيير الصورة/الفيديو فورًا، وملء الشاشة بضغطة واحدة.",
-  "changelogEn": "Official optional release 1.10.54: remote focus reaches the fullscreen background button and switches image/video at once; one-press fullscreen.",
-  "changelogFr": "Version officielle facultative 1.10.54 : le curseur atteint le bouton de fond plein écran et change image/vidéo aussitôt ; plein écran en une pression."
+  "releaseDate": "2026-12-30",
+  "sha256": "be8537820340cae154ba7706fd79bfe5335da5eca566af0729dd4fee57d264a4",
+  "notesAr": "إصدار رسمي اختياري 1.10.55: إصلاح توقف صوت القرآن عند تبديل مقطع الخلفية، حذف الصور والفيديوهات من التطبيق وجلب خلفيات طبيعة وحيوانات وفضاء وثلوج عبر الإنترنت من Pexels تتبدل تلقائيًا بلا بشر.",
+  "notesEn": "Official optional release 1.10.55: Qur'an audio no longer stops when the background clip changes; embedded media removed, nature/animal/space/snow backgrounds stream from Pexels and rotate automatically, no people.",
+  "notesFr": "Version officielle facultative 1.10.55 : l'audio du Coran ne s'arrête plus au changement de fond ; médias intégrés supprimés, fonds nature/animaux/espace/neige diffusés depuis Pexels en rotation automatique, sans personnes.",
+  "changelogAr": "إصدار رسمي اختياري 1.10.55: إصلاح توقف صوت القرآن عند تبديل مقطع الخلفية، حذف الصور والفيديوهات من التطبيق وجلب خلفيات طبيعة وحيوانات وفضاء وثلوج عبر الإنترنت من Pexels تتبدل تلقائيًا بلا بشر.",
+  "changelogEn": "Official optional release 1.10.55: Qur'an audio no longer stops when the background clip changes; embedded media removed, nature/animal/space/snow backgrounds stream from Pexels and rotate automatically, no people.",
+  "changelogFr": "Version officielle facultative 1.10.55 : l'audio du Coran ne s'arrête plus au changement de fond ; médias intégrés supprimés, fonds nature/animaux/espace/neige diffusés depuis Pexels en rotation automatique, sans personnes."
 }
