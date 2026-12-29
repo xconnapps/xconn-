@@ -150,3 +150,173 @@ site. So the letter positions still come from Quran.com's
 changing a letter, while the colours, grouping, guide, examples
 and meanings are SurahQuran's. This limit is stated in the app's
 Sources.
+
+## Assabile adhan voices
+
+Since v1.10.49 the adhan voice can be chosen in Settings from the
+adhan page of Assabile (https://ar.assabile.com/adhan-call-prayer).
+The bundled catalog (`app/src/main/assets/adhan_catalog.tsv`) lists
+that page's 259 recordings de-duplicated to 210 (one recording per
+muezzin+place at the best available bitrate, complete recordings
+preferred, plus every distinct unknown-muezzin recording). The
+audio itself is not bundled: it streams from media.assabile.com,
+and only the voice the user chose is downloaded into the app cache
+so the prayer adhan works offline. The site's about page
+(https://ar.assabile.com/about) offers listening and downloading
+free without registration; no explicit licence or terms page for
+reuse inside another app was found on the site when checked on
+2026-12-29, so the source is credited and linked in the app's
+Sources screen and all rights remain with their owners.
+
+## Fullscreen nature backgrounds (v1.10.50, expanded v1.10.51/52)
+
+Ten videos and thirty photos of nature only, with no human in
+any scene (every clip and photo checked frame by frame), from
+Pexels under the Pexels licence
+(https://www.pexels.com/license/): free to download, use and
+modify, even commercially, with no attribution required;
+selling unaltered copies and redistributing on other stock
+or wallpaper platforms are not allowed. Creators and sources
+are credited here and in the app's Sources screen anyway.
+
+Videos (bundled silent H.264, 1920x1080, 24 fps, about
+1.8 Mbps, trimmed to at most 15 s, no audio track, rotating
+and repeating without stopping while fullscreen is open):
+
+- "Majestic Winter Pine Forest View" by Robert Dan —
+  https://www.pexels.com/video/majestic-winter-pine-forest-view-41417444/
+  (`res/raw/nature_pine.mp4`)
+- "Aerial View Of Ocean Waves" by ArtHouse Studio —
+  https://www.pexels.com/video/aerial-view-of-ocean-waves-4631568/
+  (`res/raw/nature_ocean.mp4`)
+- "A Footage of Cascading Waterfalls" by Owen Casey —
+  https://www.pexels.com/video/a-footage-of-cascading-waterfalls-9067867/
+  (`res/raw/nature_falls.mp4`)
+- "Moody Winter Landscape Over Alpine Lake" by Ahmet Yüksek —
+  https://www.pexels.com/video/moody-winter-landscape-over-alpine-lake-35002098/
+  (`res/raw/nature_alpine.mp4`)
+- "Rippled Sand In The Desert With View Of Sunset" by
+  Adrien JACTA —
+  https://www.pexels.com/video/rippled-sand-in-the-desert-with-view-of-sunset-4361415/
+  (`res/raw/nature_desert.mp4`)
+- "A river flowing through a forest with rocks" by
+  Alex Moliski —
+  https://www.pexels.com/video/a-river-flowing-through-a-forest-with-rocks-27117907/
+  (`res/raw/nature_river.mp4`)
+- "Aerial Shot of a Landscape" by Taryn Elliott —
+  https://www.pexels.com/video/aerial-shot-of-a-landscape-8820216/
+  (`res/raw/nature_coast.mp4`)
+- "Mini Falls Of A River Stream Cascading Through Bed Of
+  Rocks" by Aric Shelby —
+  https://www.pexels.com/video/mini-falls-of-a-river-stream-cascading-through-bed-of-rocks-3173398/
+  (`res/raw/nature_autumn_falls.mp4`)
+- "Descending Drone Shot of a Forest River in the Winter
+  Season" by Serg Alesenko —
+  https://www.pexels.com/video/descending-drone-shot-of-a-forest-river-in-the-winter-season-11555886/
+  (`res/raw/nature_snow_river.mp4`)
+- "Sea Waves Coming to the Exotic Rainbow Beach" by
+  Peter Bekkers —
+  https://www.pexels.com/video/sea-waves-coming-to-the-exotic-rainbow-beach-5119475/
+  (`res/raw/nature_rainbow_beach.mp4`)
+
+Photos (bundled 1920-wide JPEGs in `res/drawable-nodpi/`,
+rotating every 12 seconds in image mode):
+
+- "River falling into water between green trees" by
+  Quang Nguyen Vinh —
+  https://www.pexels.com/photo/river-falling-into-water-between-green-trees-6136121/
+  (`nature_photo_falls.jpg`)
+- "Lake in Mountains under Clouds" by Jonathan Cooper —
+  https://www.pexels.com/photo/lake-in-mountains-under-clouds-9651387/
+  (`nature_photo_lake.jpg`)
+- "Desert Sand during Golden Hour" by Francesco Ungaro —
+  https://www.pexels.com/photo/desert-sand-during-golden-hour-998631/
+  (`nature_photo_desert.jpg`)
+- "Dramatic Aerial View of Ocean Waves on Dark Beach" by
+  Pok Rie —
+  https://www.pexels.com/photo/dramatic-aerial-view-of-ocean-waves-on-dark-beach-37361135/
+  (`nature_photo_ocean.jpg`)
+- "Blue Sky and White Clouds over Mountains" by
+  Francesco Ungaro —
+  https://www.pexels.com/photo/blue-sky-and-white-clouds-over-mountains-12780599/
+  (`nature_photo_mountains.jpg`)
+- "Lake Surrounded by Green Grass and Mountains" by
+  Bob Krustev —
+  https://www.pexels.com/photo/lake-surrounded-by-green-grass-and-mountains-11760735/
+  (`nature_photo_greenlake.jpg`)
+- "Banff National Park" by Tobias Waibl —
+  https://www.pexels.com/photo/banff-national-park-7066980/
+  (`nature_photo_07.jpg`)
+- "Ocean Waves Splashing over Rocks at Sunset" by Ray Bilcliff —
+  https://www.pexels.com/photo/ocean-waves-splashing-over-rocks-at-sunset-4821226/
+  (`nature_photo_08.jpg`)
+- "Captivating Dubai Desert Sunset Landscape" by Sergey Guk —
+  https://www.pexels.com/photo/captivating-dubai-desert-sunset-landscape-28448971/
+  (`nature_photo_09.jpg`)
+- "Takakkaw Falls Under Cloudy Sky" by Anthony Desrochers —
+  https://www.pexels.com/photo/takakkaw-falls-under-cloudy-sky-3969563/
+  (`nature_photo_10.jpg`)
+- "Landscape of Evergreen Forest in Mount Rainier" by William Jacobs —
+  https://www.pexels.com/photo/landscape-of-evergreen-forest-in-mount-rainier-24288926/
+  (`nature_photo_11.jpg`)
+- "Sunrise over Beach" by Ray Bilcliff —
+  https://www.pexels.com/photo/sunrise-over-beach-5085126/
+  (`nature_photo_12.jpg`)
+- "Silhouette of Mountain during Sunset" by Tom Fournier —
+  https://www.pexels.com/photo/silhouette-of-mountain-during-sunset-11732516/
+  (`nature_photo_13.jpg`)
+- "Fast foamy waterfall in greenery mountains with forest" by AVICHAL LODHI —
+  https://www.pexels.com/photo/fast-foamy-waterfall-in-greenery-mountains-with-forest-4230178/
+  (`nature_photo_14.jpg`)
+- "Mountains and Coniferous Forest near a River" by Lukas Feldmann —
+  https://www.pexels.com/photo/mountains-and-coniferous-forest-near-a-river-5965106/
+  (`nature_photo_15.jpg`)
+- "Raglan Beach Sunset in New Zealand's Waikato Region" by Petra Reid —
+  https://www.pexels.com/photo/raglan-beach-sunset-in-new-zealand-s-waikato-region-37817540/
+  (`nature_photo_16.jpg`)
+- "Rocky Hills in the Desert" by Francesco Ungaro —
+  https://www.pexels.com/photo/a-desert-landscape-with-sand-dunes-and-blue-sky-27331744/
+  (`nature_photo_17.jpg`)
+- "Waterfalls in the Middle of the Forest" by Matt Waters —
+  https://www.pexels.com/photo/waterfalls-in-the-middle-of-the-forest-10532307/
+  (`nature_photo_18.jpg`)
+- "Lake in Mountains" by Pavan Chandra —
+  https://www.pexels.com/photo/lake-in-mountains-14712126/
+  (`nature_photo_19.jpg`)
+- "Ocean Waves Crashing on Shore" by Ray Bilcliff —
+  https://www.pexels.com/photo/ocean-waves-crashing-on-shore-5138930/
+  (`nature_photo_20.jpg`)
+- "Desert Landscape at Sunset with Vibrant Sky" by Stephen Leonardi —
+  https://www.pexels.com/photo/desert-landscape-at-sunset-with-vibrant-sky-28638984/
+  (`nature_photo_21.jpg`)
+- "Green Forest" by Tyler Lastovich —
+  https://www.pexels.com/photo/green-forest-594969/
+  (`nature_photo_22.jpg`)
+- "Calm Seashore at Sunset" by Ray Bilcliff —
+  https://www.pexels.com/photo/calm-seashore-at-sunset-23833519/
+  (`nature_photo_23.jpg`)
+- "Rocky cliff washed by rippling lake in highland" by Francesco Ungaro —
+  https://www.pexels.com/photo/rocky-cliff-washed-by-rippling-lake-in-highland-6349721/
+  (`nature_photo_24.jpg`)
+- "Waterfall Falling into Lake" by Rodrigo Araya —
+  https://www.pexels.com/photo/waterfall-falling-into-lake-15567116/
+  (`nature_photo_25.jpg`)
+- "Sahara Desert Sunset View" by Ray Bilcliff —
+  https://www.pexels.com/photo/sahara-desert-sunset-view-10945703/
+  (`nature_photo_26.jpg`)
+- "Waterfall in Wild Forest Landscape" by Thuanny Gantuss —
+  https://www.pexels.com/photo/waterfall-in-wild-forest-landscape-8867788/
+  (`nature_photo_27.jpg`)
+- "Landscape with Lake and Mountains and Overcast in Sky" by Isaac Mitchell —
+  https://www.pexels.com/photo/landscape-with-lake-and-mountains-and-overcast-in-sky-13736375/
+  (`nature_photo_28.jpg`)
+- "Landscape with a Mountain Covered with Forest" by Alfo Medeiros —
+  https://www.pexels.com/photo/landscape-with-a-mountain-covered-with-forest-18774531/
+  (`nature_photo_29.jpg`)
+- "Scenic View of a Lake, a Forest and Mountains" by Tommes Frites —
+  https://www.pexels.com/photo/scenic-view-of-a-lake-a-forest-and-mountains-23891503/
+  (`nature_photo_30.jpg`)
+
+The choice in Settings / fullscreen controls is off, photos,
+or videos; off keeps the old black fullscreen. A very light
+dimming veil sits over the background so the ayat stay clear.

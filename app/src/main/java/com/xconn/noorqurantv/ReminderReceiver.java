@@ -84,6 +84,11 @@ public class ReminderReceiver extends BroadcastReceiver {
 
     private void show(Context ctx, String type, String title, String body, String action, int openItem,
                       String audioUrl, String ttsText, String soundKind, int durationSec) {
+        // v1.10.48 (Ali): while the adhan popup is up, no other
+        // popup replaces it and a duplicate adhan does not
+        // restart it; it stays until the adhan is complete.
+        if (PopupAudio.adhanActive()) return;
+        if ("adhan".equals(soundKind)) PopupAudio.noteAdhanPopup(ctx);
         // v1.10.38 (Ali, clarified): by "home" he means the
         // RECEIVER home page and all its sections OUTSIDE our
         // app — popup and sound work there and over channels,
@@ -214,7 +219,8 @@ public class ReminderReceiver extends BroadcastReceiver {
          .setAutoCancel(true);
         if (Build.VERSION.SDK_INT < 26) b.setPriority(Notification.PRIORITY_HIGH);
         if (Build.VERSION.SDK_INT >= 26)
-            b.setTimeoutAfter("adhan".equals(soundKind) ? 200000L
+            b.setTimeoutAfter("adhan".equals(soundKind)
+                    ? PopupAudio.adhanDurationMs(ctx) + 30000L
                     : Math.max(10, durationSec > 0 ? durationSec
                             : Prefs.popupDurationSec(ctx)) * 1000L);
         // Fixed id: opening the app cancels the banner, so no

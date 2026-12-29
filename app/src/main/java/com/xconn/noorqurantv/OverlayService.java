@@ -60,7 +60,16 @@ public class OverlayService extends Service {
         final String ttsText = intent != null ? intent.getStringExtra("tts_text") : null;
         final String soundKind = intent != null ? intent.getStringExtra("sound_kind") : null;
         final int durationSec = intent != null ? intent.getIntExtra("duration_sec", 0) : 0;
+        // v1.10.48 (Ali): an adhan strip already showing is never
+        // replaced by another popup (or a duplicate adhan); it
+        // stays until the adhan is complete, then hides itself.
+        if (root != null && prayerShowing && PopupAudio.adhanActive()) {
+            return START_NOT_STICKY;
+        }
         prayerShowing = soundKind != null;
+        final boolean adhan = "adhan".equals(soundKind);
+        final long adhanDurationMs = adhan ? PopupAudio.noteAdhanPopup(this) : 0L;
+        final long adhanStartMs = System.currentTimeMillis();
         final String fTitle = title == null ? Lang.s("xconn نور القرآن") : title;
         final String fBody = body == null ? "" : body;
         remove(false);
@@ -116,9 +125,18 @@ public class OverlayService extends Service {
             // A generous cap only guards a hung player.
             PopupAudio.setOnFinished(new Runnable() {
                 @Override public void run() {
+                    // Adhan: even an early audio finish/failure
+                    // never hides the announcement before the
+                    // adhan's full length has elapsed.
+                    long delay = 600L;
+                    if (adhan) {
+                        long remaining = adhanStartMs + adhanDurationMs
+                                - System.currentTimeMillis();
+                        if (remaining > delay) delay = remaining + 600L;
+                    }
                     handler.postDelayed(new Runnable() {
                         @Override public void run() { stopSelf(); }
-                    }, 600L);
+                    }, delay);
                 }
             });
             boolean sounding = soundKind != null
@@ -126,7 +144,9 @@ public class OverlayService extends Service {
                     : PopupAudio.play(this, audioUrl, ttsText);
             handler.postDelayed(new Runnable() {
                 @Override public void run() { stopSelf(); }
-            }, sounding ? ("adhan".equals(soundKind) ? 200000L : 600000L)
+            }, adhan ? (sounding ? adhanDurationMs + 120000L
+                            : adhanDurationMs + 600L)
+                    : sounding ? 600000L
                     : (durationSec > 0 ? durationSec
                             : Prefs.popupDurationSec(this)) * 1000L);
         } catch (Throwable e) {

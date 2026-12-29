@@ -67,13 +67,24 @@ public class PopupActivity extends Activity {
         setContentView(root);
         // v1.10.24 (Ali): popup with sound goes after its sound
         // ends; no sound keeps the chosen duration (default 20s).
+        // v1.10.48: the adhan announcement stays for the adhan's
+        // full length, even on an early audio finish/failure.
+        final boolean adhan = "adhan".equals(soundKind);
+        final long adhanDurationMs = adhan ? PopupAudio.noteAdhanPopup(this) : 0L;
+        final long adhanStartMs = System.currentTimeMillis();
         PopupAudio.setOnFinished(new Runnable() {
             @Override public void run() {
+                long delay = 600L;
+                if (adhan) {
+                    long remaining = adhanStartMs + adhanDurationMs
+                            - System.currentTimeMillis();
+                    if (remaining > delay) delay = remaining + 600L;
+                }
                 handler.postDelayed(new Runnable() {
                     @Override public void run() {
                         if (!isFinishing()) finish();
                     }
-                }, 600L);
+                }, delay);
             }
         });
         boolean sounding = soundKind != null
@@ -81,7 +92,9 @@ public class PopupActivity extends Activity {
                 : PopupAudio.play(this, audioUrl, ttsText);
         handler.postDelayed(new Runnable() {
             @Override public void run() { if (!isFinishing()) finish(); }
-        }, sounding ? ("adhan".equals(soundKind) ? 200000L : 600000L)
+        }, adhan ? (sounding ? adhanDurationMs + 120000L
+                        : adhanDurationMs + 600L)
+                : sounding ? 600000L
                 : Prefs.popupDurationSec(this) * 1000L);
     }
 

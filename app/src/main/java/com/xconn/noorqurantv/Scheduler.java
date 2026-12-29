@@ -224,7 +224,12 @@ public final class Scheduler {
                             Lang.s("حان وقت صلاة ") + Lang.s(Prayer.NAMES[idx]),
                             Lang.s("صلاة ") + Lang.s(Prayer.NAMES[idx]) + " - " + timeStr + " - " + city.label()
                                     + "\n" + pd[0], "after_prayer", 0, null, null,
-                            Prefs.adhanAudioOn(ctx) ? "adhan" : null,
+                            // v1.10.48 (Ali): always mark the prayer
+                            // announcement as the adhan popup, so it
+                            // stays until the adhan is complete even
+                            // if its sound is switched off/muted
+                            // (PopupAudio still honours that switch).
+                            "adhan",
                             Prefs.popupDurationSecType(ctx, "prayer")));
                 }
             }

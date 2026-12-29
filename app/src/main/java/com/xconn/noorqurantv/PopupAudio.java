@@ -26,6 +26,11 @@ public final class PopupAudio {
     private static int generation = 0;
     private static float volume = 0.65f;
     private static boolean prayerMode = false;
+    private static boolean adhanMode = false;
+    private static boolean adhanPausedByFocus = false;
+    private static long adhanPopupUntilMs = 0L;
+    private static long cachedAdhanDurationMs = 0L;
+    private static String cachedAdhanVoiceId = null;
     // v1.10.24 (Ali): a popup with sound stays until its sound
     // ends, then goes — no fixed duration cutting it off. The
     // popup registers here and is dismissed on natural finish
@@ -39,15 +44,32 @@ public final class PopupAudio {
             new AudioManager.OnAudioFocusChangeListener() {
                 @Override public void onAudioFocusChange(int change) {
                     synchronized (PopupAudio.class) {
-                        if (change == AudioManager.AUDIOFOCUS_LOSS
-                                || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                        if (adhanMode && change == AudioManager.AUDIOFOCUS_LOSS) {
+                            // v1.10.48 (Ali): the adhan and its popup
+                            // stay until the adhan is complete. A
+                            // permanent focus loss pauses it and the
+                            // gain below resumes it; transient loss
+                            // only ducks, never cuts it off.
+                            if (mp != null) {
+                                try { mp.pause(); adhanPausedByFocus = true; }
+                                catch (Throwable ignored) {}
+                            }
+                        } else if (change == AudioManager.AUDIOFOCUS_LOSS
+                                || (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && !adhanMode)) {
                             stopLocked();
-                        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+                                || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
                             if (mp != null) try { mp.setVolume(volume * 0.3f, volume * 0.3f); }
                             catch (Throwable ignored) {}
                         } else if (change == AudioManager.AUDIOFOCUS_GAIN) {
-                            if (mp != null) try { mp.setVolume(volume, volume); }
-                            catch (Throwable ignored) {}
+                            if (mp != null) {
+                                try { mp.setVolume(volume, volume); }
+                                catch (Throwable ignored) {}
+                                if (adhanMode && adhanPausedByFocus) {
+                                    adhanPausedByFocus = false;
+                                    try { mp.start(); } catch (Throwable ignored) {}
+                                }
+                            }
                         }
                     }
                 }
@@ -63,8 +85,63 @@ public final class PopupAudio {
     }
     /** Natural end of the sound: clean up, then tell the popup. */
     private static void finishLocked() {
+        if (adhanMode) adhanPopupUntilMs = 0L;
         stopLocked();
         fireFinished();
+    }
+
+    /** v1.10.48 (Ali): duration of the bundled adhan itself, read
+     *  from the file, so the prayer popup can stay exactly until
+     *  the adhan is complete (and a longer adhan Ali sends later
+     *  needs no new fixed cap). Falls back to the current Makkah
+     *  recording's length if metadata cannot be read. */
+    public static synchronized long adhanDurationMs(Context ctx) {
+        // v1.10.49 (Ali): the popup stays for the chosen voice's
+        // own length, so the duration follows the selection.
+        String voiceId = Prefs.adhanVoiceId(ctx);
+        if (cachedAdhanDurationMs > 0 && voiceId.equals(cachedAdhanVoiceId))
+            return cachedAdhanDurationMs;
+        AdhanVoices.Voice voice = AdhanVoices.selected(ctx);
+        if (voice != null && voice.durationSec > 10) {
+            cachedAdhanDurationMs = voice.durationSec * 1000L;
+            cachedAdhanVoiceId = voiceId;
+            return cachedAdhanDurationMs;
+        }
+        long duration = 190000L;
+        android.media.MediaMetadataRetriever mmr = null;
+        AssetFileDescriptor afd = null;
+        try {
+            afd = ctx.getAssets().openFd("audio/adhan.mp3");
+            mmr = new android.media.MediaMetadataRetriever();
+            mmr.setDataSource(afd.getFileDescriptor(),
+                    afd.getStartOffset(), afd.getLength());
+            String d = mmr.extractMetadata(
+                    android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (d != null) {
+                long parsed = Long.parseLong(d);
+                if (parsed > 10000L) duration = parsed;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (mmr != null) try { mmr.release(); } catch (Throwable ignored) {}
+            if (afd != null) try { afd.close(); } catch (Throwable ignored) {}
+        }
+        cachedAdhanDurationMs = duration;
+        cachedAdhanVoiceId = voiceId;
+        return duration;
+    }
+
+    /** Mark that an adhan popup is showing for the whole adhan:
+     *  no other popup may replace it or its banner meanwhile. */
+    public static synchronized long noteAdhanPopup(Context ctx) {
+        long duration = adhanDurationMs(ctx);
+        adhanPopupUntilMs = System.currentTimeMillis() + duration + 1500L;
+        return duration;
+    }
+
+    public static synchronized boolean adhanActive() {
+        return System.currentTimeMillis() < adhanPopupUntilMs
+                || (adhanMode && mp != null);
     }
 
     /** Play popup audio if enabled. audioUrl may be null/empty -> TTS text.
@@ -112,10 +189,12 @@ public final class PopupAudio {
             if (pct <= 0) return false;
             volume = pct / 100f;
             prayerMode = true;
+            adhanMode = adhan;
+            adhanPausedByFocus = false;
             resumeRecitation = Player.pauseForInterruption();
             final int gen = ++generation;
             final Context app = ctx.getApplicationContext();
-            if (adhan) { playAdhanAsset(app, gen); return true; }
+            if (adhan) { playAdhan(app, gen); return true; }
             else if (ttsText != null && !ttsText.trim().isEmpty()) {
                 speakLocalized(app, ttsText.trim(), gen);
                 return true;
@@ -126,6 +205,68 @@ public final class PopupAudio {
         }
         return false;
     }
+    /** v1.10.49 (Ali): play the chosen Assabile voice — its
+     *  downloaded copy first, then its stream from the source,
+     *  then the bundled Haram adhan if both fail, so the prayer
+     *  adhan never goes silent. */
+    private static void playAdhan(final Context ctx, final int gen) {
+        AdhanVoices.Voice voice = AdhanVoices.selected(ctx);
+        if (voice == null) { playAdhanAsset(ctx, gen); return; }
+        AdhanVoices.ensureCached(ctx);
+        java.io.File cached = AdhanVoices.cachedFile(ctx, voice);
+        playAdhanSource(ctx, gen, cached != null ? cached.getAbsolutePath() : voice.url, true);
+    }
+
+    private static void playAdhanSource(final Context ctx, final int gen,
+                                        final String source, final boolean fallback) {
+        if (!requestFocus(ctx)) { stopLocked(); return; }
+        try {
+            mp = new MediaPlayer();
+            mp.setVolume(volume, volume);
+            mp.setDataSource(source);
+            mp.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+                @Override public void onPrepared(MediaPlayer p) {
+                    synchronized (PopupAudio.class) {
+                        if (gen != generation || p != mp) return;
+                        lastStatus = Lang.s("يعمل الصوت الآن");
+                        try { p.setVolume(volume, volume); p.start(); }
+                        catch (Throwable ignored) { stopLocked(); }
+                    }
+                }
+            });
+            mp.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                @Override public void onCompletion(MediaPlayer p) {
+                    synchronized (PopupAudio.class) { if (gen == generation) finishLocked(); }
+                }
+            });
+            mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
+                @Override public boolean onError(MediaPlayer p, int what, int extra) {
+                    synchronized (PopupAudio.class) {
+                        if (gen != generation) return true;
+                        try { CrashLog.recordMessage(ctx, "صوت الأذان",
+                                "voice player what=" + what + " extra=" + extra); }
+                        catch (Throwable ignored) {}
+                        if (fallback) {
+                            // Chosen voice unreachable: the bundled
+                            // Haram adhan sounds instead.
+                            if (mp != null) {
+                                try { mp.release(); } catch (Throwable ignored) {}
+                                mp = null;
+                            }
+                            playAdhanAsset(ctx, gen);
+                        } else finishLocked();
+                    }
+                    return true;
+                }
+            });
+            mp.prepareAsync();
+        } catch (Throwable t) {
+            try { CrashLog.record(ctx, "تشغيل الأذان", t); } catch (Throwable ignored) {}
+            if (fallback) playAdhanAsset(ctx, gen);
+            else stopLocked();
+        }
+    }
+
     private static void playAdhanAsset(final Context ctx, final int gen) {
         if (!requestFocus(ctx)) { stopLocked(); return; }
         AssetFileDescriptor afd = null;
@@ -189,7 +330,14 @@ public final class PopupAudio {
         // TTS volume is fixed per utterance; next popup uses the new level.
     }
 
-    public static synchronized void stop() { try { stopLocked(); } catch (Throwable ignored) {} }
+    public static synchronized boolean adhanPlaying() {
+        return adhanMode && mp != null;
+    }
+
+    public static synchronized void stop() {
+        adhanPopupUntilMs = 0L;
+        try { stopLocked(); } catch (Throwable ignored) {}
+    }
 
     /** v1.10.38 (Ali: popup sound stops while the Qur'an is
      *  playing in the app): starting/resuming a recitation
@@ -217,6 +365,8 @@ public final class PopupAudio {
         abandonFocus();
         if (prayerMode) {
             prayerMode = false;
+            adhanMode = false;
+            adhanPausedByFocus = false;
             if (resumeRecitation) {
                 resumeRecitation = false;
                 Player.resumeAfterInterruption();

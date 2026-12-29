@@ -47,6 +47,16 @@ public final class Prefs {
     // v1.10.16 (Ali): adhan at prayer time + spoken "prayer is near"
     // 10 minutes before, independent saved sound options like Hisn.
     public static boolean adhanAudioOn(Context c) { return sp(c).getBoolean("adhan_audio_on", true); }
+    // v1.10.49 (Ali): chosen adhan voice from Assabile's adhan
+    // page (AdhanVoices catalog); "bundled" = the Haram recording
+    // inside the app. Default is the page's best-quality Haram
+    // voice; a choice the user saved is always preserved.
+    public static String adhanVoiceId(Context c) {
+        return sp(c).getString("adhan_voice_id", AdhanVoices.DEFAULT_ID);
+    }
+    public static void setAdhanVoiceId(Context c, String id) {
+        sp(c).edit().putString("adhan_voice_id", id).apply();
+    }
     public static boolean prayerPreVoiceOn(Context c) { return sp(c).getBoolean("prayer_pre_voice_on", true); }
     public static int prayerAudioVolumePercent(Context c) {
         int v = sp(c).getInt("prayer_audio_volume_percent", 65);
@@ -180,6 +190,25 @@ public final class Prefs {
     // v1.10.12 (Ali): dim while reading/playing + fullscreen
     // ayah tracking, both saved choices, default off.
     public static boolean playerFullscreenOn(Context c) { return sp(c).getBoolean("player_fullscreen_on", false); }
+    // v1.10.50 (Ali): fullscreen nature background choice —
+    // 0 off (old black fullscreen, default), 1 still nature
+    // image, 2 nature video. Saved; ayahs sit in a transparent
+    // list over it.
+    public static int fsBgMode(Context c) {
+        int v = sp(c).getInt("fs_bg_mode", 0);
+        return (v >= 0 && v <= 2) ? v : 0;
+    }
+    public static void setFsBgMode(Context c, int v) {
+        sp(c).edit().putInt("fs_bg_mode", (v >= 0 && v <= 2) ? v : 0).apply();
+    }
+    // v1.10.51 (Ali): rotating nature backgrounds — each
+    // fullscreen entry starts from the next scene, so it is
+    // not the same video/photo every time.
+    public static int fsBgNextIndex(Context c, int count) {
+        int v = sp(c).getInt("fs_bg_index", 0);
+        sp(c).edit().putInt("fs_bg_index", v + 1).apply();
+        return count > 0 ? ((v % count) + count) % count : 0;
+    }
     // v1.10.25 test (Ali): voice-recognition tracking, an extra option
     // beside timing tracking; default off, mic permission asked only
     // when the user enables it in Settings.

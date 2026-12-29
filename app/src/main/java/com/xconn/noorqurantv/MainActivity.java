@@ -111,6 +111,129 @@ public class MainActivity extends Activity {
     private TextView playerFsText, playerFsLabel, playerFsTrans;
     private LinearLayout playerFsControls;
     private Button playerFsPlayBtn;
+    private VideoView playerFsVideo;
+    private ImageView playerFsBgImg;
+    private int fsBgIndex = 0;
+    private int fsBgErrors = 0;
+    // v1.10.51/52 (Ali): varied Pexels nature backgrounds,
+    // nature only with no human in any scene (every clip and
+    // photo checked frame by frame): 10 videos and 30 photos.
+    // Videos advance to the next at each clip end and repeat
+    // forever while fullscreen is open; photos rotate every
+    // 12 seconds.
+    private static final int[] FS_BG_VIDEOS = {
+            R.raw.nature_pine, R.raw.nature_ocean, R.raw.nature_falls,
+            R.raw.nature_alpine, R.raw.nature_desert, R.raw.nature_river,
+            R.raw.nature_coast, R.raw.nature_autumn_falls,
+            R.raw.nature_snow_river, R.raw.nature_rainbow_beach};
+    private static final int[] FS_BG_PHOTOS = {
+            R.drawable.nature_photo_falls, R.drawable.nature_photo_lake,
+            R.drawable.nature_photo_desert, R.drawable.nature_photo_ocean,
+            R.drawable.nature_photo_mountains, R.drawable.nature_photo_greenlake,
+            R.drawable.nature_photo_07, R.drawable.nature_photo_08,
+            R.drawable.nature_photo_09, R.drawable.nature_photo_10,
+            R.drawable.nature_photo_11, R.drawable.nature_photo_12,
+            R.drawable.nature_photo_13, R.drawable.nature_photo_14,
+            R.drawable.nature_photo_15, R.drawable.nature_photo_16,
+            R.drawable.nature_photo_17, R.drawable.nature_photo_18,
+            R.drawable.nature_photo_19, R.drawable.nature_photo_20,
+            R.drawable.nature_photo_21, R.drawable.nature_photo_22,
+            R.drawable.nature_photo_23, R.drawable.nature_photo_24,
+            R.drawable.nature_photo_25, R.drawable.nature_photo_26,
+            R.drawable.nature_photo_27, R.drawable.nature_photo_28,
+            R.drawable.nature_photo_29, R.drawable.nature_photo_30};
+    private final Runnable fsBgPhotoRotate = new Runnable() {
+        @Override public void run() {
+            try {
+                if (playerFsOverlay == null || playerFsBgImg == null) return;
+                fsBgIndex = (fsBgIndex + 1) % FS_BG_PHOTOS.length;
+                final ImageView img = playerFsBgImg;
+                img.animate().alpha(0.25f).setDuration(600)
+                        .withEndAction(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            if (playerFsBgImg == img)
+                                img.setImageResource(
+                                        FS_BG_PHOTOS[fsBgIndex]);
+                            img.animate().alpha(1f).setDuration(600).start();
+                        } catch (Throwable ignored) {}
+                    }
+                }).start();
+                ui.postDelayed(this, 12000);
+            } catch (Throwable ignored) {}
+        }
+    };
+    private void playFsBgVideo() {
+        try {
+            if (playerFsOverlay == null || playerFsVideo == null) return;
+            final VideoView bgVid = playerFsVideo;
+            bgVid.setVideoURI(Uri.parse("android.resource://"
+                    + getPackageName() + "/"
+                    + FS_BG_VIDEOS[fsBgIndex % FS_BG_VIDEOS.length]));
+            bgVid.setOnPreparedListener(
+                    new android.media.MediaPlayer.OnPreparedListener() {
+                @Override public void onPrepared(
+                        android.media.MediaPlayer mp) {
+                    try {
+                        mp.setVolume(0f, 0f);
+                        mp.setLooping(false);
+                        float vw = mp.getVideoWidth();
+                        float vh = mp.getVideoHeight();
+                        if (vw > 0 && vh > 0 && bgVid.getWidth() > 0
+                                && bgVid.getHeight() > 0) {
+                            float scale = Math.max(bgVid.getWidth() / vw,
+                                    bgVid.getHeight() / vh);
+                            android.view.ViewGroup.LayoutParams lp =
+                                    bgVid.getLayoutParams();
+                            lp.width = (int) (vw * scale);
+                            lp.height = (int) (vh * scale);
+                            bgVid.setLayoutParams(lp);
+                        }
+                    } catch (Throwable ignored) {}
+                    try { bgVid.start(); } catch (Throwable ignored) {}
+                }
+            });
+            bgVid.setOnCompletionListener(
+                    new android.media.MediaPlayer.OnCompletionListener() {
+                @Override public void onCompletion(
+                        android.media.MediaPlayer mp) {
+                    // Never stops while fullscreen is open: next
+                    // scene, and after the last it repeats from
+                    // the first, forever.
+                    fsBgErrors = 0;
+                    fsBgIndex = (fsBgIndex + 1) % FS_BG_VIDEOS.length;
+                    if (playerFsBgImg != null) {
+                        try { playerFsBgImg.setImageResource(
+                                FS_BG_PHOTOS[fsBgIndex % FS_BG_PHOTOS.length]);
+                        } catch (Throwable ignored) {}
+                    }
+                    playFsBgVideo();
+                }
+            });
+            bgVid.setOnErrorListener(
+                    new android.media.MediaPlayer.OnErrorListener() {
+                @Override public boolean onError(
+                        android.media.MediaPlayer mp, int what, int extra) {
+                    // A clip this receiver cannot decode is
+                    // skipped to the next; if none decode, the
+                    // rotating photos take over quietly. The
+                    // recitation and tracking never stop.
+                    fsBgErrors++;
+                    if (fsBgErrors >= FS_BG_VIDEOS.length * 2) {
+                        try {
+                            bgVid.setVisibility(View.GONE);
+                            ui.removeCallbacks(fsBgPhotoRotate);
+                            ui.postDelayed(fsBgPhotoRotate, 12000);
+                        } catch (Throwable ignored) {}
+                        return true;
+                    }
+                    fsBgIndex = (fsBgIndex + 1) % FS_BG_VIDEOS.length;
+                    playFsBgVideo();
+                    return true;
+                }
+            });
+        } catch (Throwable ignored) {}
+    }
     private final Runnable hidePlayerFsControls = new Runnable() {
         @Override public void run() {
             try {
@@ -354,6 +477,10 @@ public class MainActivity extends Activity {
             @Override public void run() {
                 try { Scheduler.scheduleAll(MainActivity.this); }
                 catch (Throwable ignored) {}
+                // v1.10.49 (Ali): keep the chosen adhan voice
+                // downloaded so the prayer adhan works offline.
+                try { AdhanVoices.ensureCached(MainActivity.this); }
+                catch (Throwable ignored) {}
                 // v1.10.29 (Ali: only As-Saffat's text came, no
                 // other surah): written text is bundled in the
                 // APK now; delete every old per-surah text cache
@@ -433,7 +560,9 @@ public class MainActivity extends Activity {
                 android.app.NotificationManager nm =
                         (android.app.NotificationManager)
                                 getSystemService(NOTIFICATION_SERVICE);
-                if (nm != null) nm.cancel(8897);
+                // v1.10.48: opening the app never cancels the
+                // adhan banner before the adhan is complete.
+                if (nm != null && !PopupAudio.adhanActive()) nm.cancel(8897);
             } catch (Throwable ignored) {}
         }
         try { if (ornamentView != null) ornamentView.setLifecyclePaused(false); }
@@ -946,11 +1075,65 @@ public class MainActivity extends Activity {
             ui.postDelayed(hidePlayerFsControls, 4000);
         } catch (Throwable ignored) {}
     }
+    /** v1.10.50 (Ali): fullscreen background choice label —
+     *  off / nature image / nature video, saved in Prefs. */
+    private String fsBgLabel() {
+        int m = Prefs.fsBgMode(this);
+        return Lang.s(m == 1 ? "صورة طبيعة" : m == 2 ? "فيديو طبيعة" : "إطفاء");
+    }
+    private void cycleFsBgMode() {
+        Prefs.setFsBgMode(this, (Prefs.fsBgMode(this) + 1) % 3);
+    }
+
     private void enterPlayerFullscreen() {
         try {
             if (playerFsOverlay != null || shellFrame == null) return;
             FrameLayout ov = new FrameLayout(this);
             ov.setBackgroundColor(Color.BLACK);
+            // v1.10.50 (Ali): nature background behind the ayahs
+            // in fullscreen — still image or silent high-quality
+            // video (1920x1080 H.264, no audio track at all, so
+            // it can never compete with or cut the recitation),
+            // or off for the old black fullscreen. The ayah list
+            // below sits over it with a transparent background.
+            final int fsBg = Prefs.fsBgMode(this);
+            if (fsBg != 0) {
+                try {
+                    // v1.10.51 (Ali): varied Pexels nature scenes,
+                    // nature only, no human; a different scene
+                    // each fullscreen entry, then rotating and
+                    // repeating without ever stopping while
+                    // fullscreen is open. Photos rotate every
+                    // 12s; videos advance at each clip end.
+                    fsBgIndex = Prefs.fsBgNextIndex(this,
+                            FS_BG_PHOTOS.length);
+                    fsBgErrors = 0;
+                    ImageView bgImg = new ImageView(this);
+                    bgImg.setImageResource(FS_BG_PHOTOS[
+                            fsBgIndex % FS_BG_PHOTOS.length]);
+                    bgImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    bgImg.setFocusable(false);
+                    ov.addView(bgImg, new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT));
+                    playerFsBgImg = bgImg;
+                    if (fsBg == 1) {
+                        ui.removeCallbacks(fsBgPhotoRotate);
+                        ui.postDelayed(fsBgPhotoRotate, 12000);
+                    } else {
+                        VideoView bgVid = new VideoView(this);
+                        bgVid.setFocusable(false);
+                        FrameLayout.LayoutParams vlp =
+                                new FrameLayout.LayoutParams(
+                                        FrameLayout.LayoutParams.MATCH_PARENT,
+                                        FrameLayout.LayoutParams.MATCH_PARENT);
+                        vlp.gravity = Gravity.CENTER;
+                        ov.addView(bgVid, vlp);
+                        playerFsVideo = bgVid;
+                        playFsBgVideo();
+                    }
+                } catch (Throwable ignored) {}
+            }
             ov.setLayoutDirection(Lang.rtl(this)
                     ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
             LinearLayout col = Ui.column(this);
@@ -960,8 +1143,17 @@ public class MainActivity extends Activity {
             // at the bottom is his explicit addition.
             col.setPadding(Ui.dp(this, 28), Ui.dp(this, 24),
                     Ui.dp(this, 28), Ui.dp(this, 24));
+            // v1.10.50/51: over a nature background the ayah
+            // list keeps a transparent background with only
+            // the same light dimming Ali approved in the
+            // preview (alpha 120) + text shadow, so the
+            // ayat, tajweed colours and yellow stay clear
+            // and are never affected by the background.
+            if (fsBg != 0)
+                col.setBackgroundColor(Color.argb(120, 0, 0, 0));
             playerFsLabel = Ui.text(this, "", 15, Ui.GOLD, true);
             playerFsLabel.setGravity(Gravity.CENTER);
+            if (fsBg != 0) playerFsLabel.setShadowLayer(6f, 0f, 2f, Color.BLACK);
             col.addView(playerFsLabel);
             ScrollView fsScroll = new ScrollView(this);
             fsScroll.setFocusable(false);
@@ -969,6 +1161,7 @@ public class MainActivity extends Activity {
                     Prefs.tajweedOn(this) ? Ui.TEXT : Color.WHITE, false);
             Fonts.applyQuran(playerFsText);
             playerFsText.setGravity(Gravity.CENTER);
+            if (fsBg != 0) playerFsText.setShadowLayer(8f, 0f, 3f, Color.BLACK);
             playerFsText.setLineSpacing(0, 1.18f); // v1.10.44: yellow hugs the word, not a tall square
             fsScroll.addView(playerFsText, new ScrollView.LayoutParams(
                     ScrollView.LayoutParams.MATCH_PARENT,
@@ -1039,11 +1232,24 @@ public class MainActivity extends Activity {
                     enterPlayerFullscreen();
                 }
             });
+            // v1.10.50 (Ali): background choice also here in
+            // fullscreen controls — off / image / video.
+            final Button fsBgBtn = Ui.playerButton(this,
+                    Lang.s("خلفية") + ": " + fsBgLabel(), 11);
+            fsBgBtn.setSingleLine(true);
+            fsBgBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    cycleFsBgMode();
+                    exitPlayerFullscreen();
+                    shownAyah = -1;
+                    enterPlayerFullscreen();
+                }
+            });
             Button exit = Ui.playerButton(this, Lang.s("الخروج من ملء الشاشة"), 12);
             exit.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { exitPlayerFullscreen(); }
             });
-            Button[] fsRow = {prev, playerFsPlayBtn, next, fsTajweed, exit};
+            Button[] fsRow = {prev, playerFsPlayBtn, next, fsTajweed, fsBgBtn, exit};
             for (Button b : fsRow) {
                 LinearLayout.LayoutParams blp = Ui.weightLp(1, Ui.dp(this, 3));
                 blp.height = Ui.dp(this, phoneMode ? 48 : 40);
@@ -1055,7 +1261,7 @@ public class MainActivity extends Activity {
             // UP/DOWN stay, left/right walk the row — never the
             // hidden buttons behind the overlay.
             {
-                Button[] fsBtns = {prev, playerFsPlayBtn, next, fsTajweed, exit};
+                Button[] fsBtns = {prev, playerFsPlayBtn, next, fsTajweed, fsBgBtn, exit};
                 for (Button b : fsBtns)
                     if (b.getId() == View.NO_ID)
                         b.setId(View.generateViewId());
@@ -1089,6 +1295,14 @@ public class MainActivity extends Activity {
     }
     private void exitPlayerFullscreen() {
         try {
+            // v1.10.50: stop the silent nature video and free
+            // the decoder as soon as fullscreen closes.
+            ui.removeCallbacks(fsBgPhotoRotate);
+            if (playerFsVideo != null) {
+                try { playerFsVideo.stopPlayback(); } catch (Throwable ignored) {}
+                playerFsVideo = null;
+            }
+            playerFsBgImg = null;
             ui.removeCallbacks(hidePlayerFsControls);
             if (playerFsOverlay != null && shellFrame != null)
                 shellFrame.removeView(playerFsOverlay);
@@ -1185,7 +1399,9 @@ public class MainActivity extends Activity {
                 android.app.NotificationManager nm =
                         (android.app.NotificationManager)
                                 getSystemService(NOTIFICATION_SERVICE);
-                if (nm != null) nm.cancel(8897);
+                // v1.10.48: opening the app never cancels the
+                // adhan banner before the adhan is complete.
+                if (nm != null && !PopupAudio.adhanActive()) nm.cancel(8897);
             } catch (Throwable ignored) {}
         }
         if (!"player".equals(screen)) {
@@ -5685,7 +5901,49 @@ public class MainActivity extends Activity {
             {Lang.s("Mumin - بيانات الأذكار والمراجع"), Guard.s("Mqhds01Q/t5BEVSVT1vsM8alV7YBG7GI")},
             {Lang.s("الأولى - بث قناة القرآن الكريم (هيئة الإذاعة والتلفزيون السعودية)"), Guard.aloulaQuranPage()},
             {Lang.s("الأولى - بث قناة السنة النبوية (هيئة الإذاعة والتلفزيون السعودية)"), Guard.aloulaSunnaPage()},
+            {Lang.s("السبيل - أصوات الأذان"), "https://ar.assabile.com/adhan-call-prayer"},
             {Lang.s("أذان الحرم المكي - ويكيميديا كومنز (CC BY 3.0)"), "https://commons.wikimedia.org/wiki/File:Adhan,_Great_Mosque_of_Mecca_-_Jan_21,_2013.webm"},
+            {"Pexels - Majestic Winter Pine Forest View (Robert Dan)", "https://www.pexels.com/video/majestic-winter-pine-forest-view-41417444/"},
+            {"Pexels - Aerial View Of Ocean Waves (ArtHouse Studio)", "https://www.pexels.com/video/aerial-view-of-ocean-waves-4631568/"},
+            {"Pexels - A Footage of Cascading Waterfalls (Owen Casey)", "https://www.pexels.com/video/a-footage-of-cascading-waterfalls-9067867/"},
+            {"Pexels - Moody Winter Landscape Over Alpine Lake (Ahmet Yüksek)", "https://www.pexels.com/video/moody-winter-landscape-over-alpine-lake-35002098/"},
+            {"Pexels - Rippled Sand In The Desert With View Of Sunset (Adrien JACTA)", "https://www.pexels.com/video/rippled-sand-in-the-desert-with-view-of-sunset-4361415/"},
+            {"Pexels - A river flowing through a forest with rocks (Alex Moliski)", "https://www.pexels.com/video/a-river-flowing-through-a-forest-with-rocks-27117907/"},
+            {"Pexels - Aerial Shot of a Landscape (Taryn Elliott)", "https://www.pexels.com/video/aerial-shot-of-a-landscape-8820216/"},
+            {"Pexels - Mini Falls Of A River Stream Cascading Through Bed Of Rocks (Aric Shelby)", "https://www.pexels.com/video/mini-falls-of-a-river-stream-cascading-through-bed-of-rocks-3173398/"},
+            {"Pexels - Descending Drone Shot of a Forest River in the Winter Season (Serg Alesenko)", "https://www.pexels.com/video/descending-drone-shot-of-a-forest-river-in-the-winter-season-11555886/"},
+            {"Pexels - Sea Waves Coming to the Exotic Rainbow Beach (Peter Bekkers)", "https://www.pexels.com/video/sea-waves-coming-to-the-exotic-rainbow-beach-5119475/"},
+            {"Pexels - River falling into water between green trees (Quang Nguyen Vinh)", "https://www.pexels.com/photo/river-falling-into-water-between-green-trees-6136121/"},
+            {"Pexels - Lake in Mountains under Clouds (Jonathan Cooper)", "https://www.pexels.com/photo/lake-in-mountains-under-clouds-9651387/"},
+            {"Pexels - Desert Sand during Golden Hour (Francesco Ungaro)", "https://www.pexels.com/photo/desert-sand-during-golden-hour-998631/"},
+            {"Pexels - Dramatic Aerial View of Ocean Waves on Dark Beach (Pok Rie)", "https://www.pexels.com/photo/dramatic-aerial-view-of-ocean-waves-on-dark-beach-37361135/"},
+            {"Pexels - Blue Sky and White Clouds over Mountains (Francesco Ungaro)", "https://www.pexels.com/photo/blue-sky-and-white-clouds-over-mountains-12780599/"},
+            {"Pexels - Lake Surrounded by Green Grass and Mountains (Bob Krustev)", "https://www.pexels.com/photo/lake-surrounded-by-green-grass-and-mountains-11760735/"},
+            {"Pexels - Banff National Park (Tobias Waibl)", "https://www.pexels.com/photo/banff-national-park-7066980/"},
+            {"Pexels - Ocean Waves Splashing over Rocks at Sunset (Ray Bilcliff)", "https://www.pexels.com/photo/ocean-waves-splashing-over-rocks-at-sunset-4821226/"},
+            {"Pexels - Captivating Dubai Desert Sunset Landscape (Sergey Guk)", "https://www.pexels.com/photo/captivating-dubai-desert-sunset-landscape-28448971/"},
+            {"Pexels - Takakkaw Falls Under Cloudy Sky (Anthony Desrochers)", "https://www.pexels.com/photo/takakkaw-falls-under-cloudy-sky-3969563/"},
+            {"Pexels - Landscape of Evergreen Forest in Mount Rainier (William Jacobs)", "https://www.pexels.com/photo/landscape-of-evergreen-forest-in-mount-rainier-24288926/"},
+            {"Pexels - Sunrise over Beach (Ray Bilcliff)", "https://www.pexels.com/photo/sunrise-over-beach-5085126/"},
+            {"Pexels - Silhouette of Mountain during Sunset (Tom Fournier)", "https://www.pexels.com/photo/silhouette-of-mountain-during-sunset-11732516/"},
+            {"Pexels - Fast foamy waterfall in greenery mountains with forest (AVICHAL LODHI)", "https://www.pexels.com/photo/fast-foamy-waterfall-in-greenery-mountains-with-forest-4230178/"},
+            {"Pexels - Mountains and Coniferous Forest near a River (Lukas Feldmann)", "https://www.pexels.com/photo/mountains-and-coniferous-forest-near-a-river-5965106/"},
+            {"Pexels - Raglan Beach Sunset in New Zealand's Waikato Region (Petra Reid)", "https://www.pexels.com/photo/raglan-beach-sunset-in-new-zealand-s-waikato-region-37817540/"},
+            {"Pexels - Rocky Hills in the Desert (Francesco Ungaro)", "https://www.pexels.com/photo/a-desert-landscape-with-sand-dunes-and-blue-sky-27331744/"},
+            {"Pexels - Waterfalls in the Middle of the Forest (Matt Waters)", "https://www.pexels.com/photo/waterfalls-in-the-middle-of-the-forest-10532307/"},
+            {"Pexels - Lake in Mountains (Pavan Chandra)", "https://www.pexels.com/photo/lake-in-mountains-14712126/"},
+            {"Pexels - Ocean Waves Crashing on Shore (Ray Bilcliff)", "https://www.pexels.com/photo/ocean-waves-crashing-on-shore-5138930/"},
+            {"Pexels - Desert Landscape at Sunset with Vibrant Sky (Stephen Leonardi)", "https://www.pexels.com/photo/desert-landscape-at-sunset-with-vibrant-sky-28638984/"},
+            {"Pexels - Green Forest (Tyler Lastovich)", "https://www.pexels.com/photo/green-forest-594969/"},
+            {"Pexels - Calm Seashore at Sunset (Ray Bilcliff)", "https://www.pexels.com/photo/calm-seashore-at-sunset-23833519/"},
+            {"Pexels - Rocky cliff washed by rippling lake in highland (Francesco Ungaro)", "https://www.pexels.com/photo/rocky-cliff-washed-by-rippling-lake-in-highland-6349721/"},
+            {"Pexels - Waterfall Falling into Lake (Rodrigo Araya)", "https://www.pexels.com/photo/waterfall-falling-into-lake-15567116/"},
+            {"Pexels - Sahara Desert Sunset View (Ray Bilcliff)", "https://www.pexels.com/photo/sahara-desert-sunset-view-10945703/"},
+            {"Pexels - Waterfall in Wild Forest Landscape (Thuanny Gantuss)", "https://www.pexels.com/photo/waterfall-in-wild-forest-landscape-8867788/"},
+            {"Pexels - Landscape with Lake and Mountains and Overcast in Sky (Isaac Mitchell)", "https://www.pexels.com/photo/landscape-with-lake-and-mountains-and-overcast-in-sky-13736375/"},
+            {"Pexels - Landscape with a Mountain Covered with Forest (Alfo Medeiros)", "https://www.pexels.com/photo/landscape-with-a-mountain-covered-with-forest-18774531/"},
+            {"Pexels - Scenic View of a Lake, a Forest and Mountains (Tommes Frites)", "https://www.pexels.com/photo/scenic-view-of-a-lake-a-forest-and-mountains-23891503/"},
+            {Lang.s("رخصة Pexels"), "https://www.pexels.com/license/"},
             {Lang.s("GeoNames - قاعدة بيانات المدن (CC BY 4.0)"), "https://www.geonames.org/"},
             {Lang.s("خط أميري - Amiri (رخصة SIL OFL 1.1)"), "https://github.com/aliftype/amiri"}
         };
@@ -5700,6 +5958,10 @@ public class MainActivity extends Activity {
                 + " - https://creativecommons.org/licenses/by/3.0/"));
         content.addView(muted(Lang.s("تشغيل القرآن والتتبّع: MP3Quran مصدر التتبّع الأساسي، فعند وجود توقيتات آيات وكلمات عنده لنفس القارئ والرواية والأسلوب يُشغَّل ملفه نفسه أولًا وتتبّعه هو الأساسي، فإن تعذّر انتقل المشغّل إلى السبيل ثم سورة قرآن لنفس القارئ والسورة، وتتبّع السبيل أو التقديري لمن لا توقيتات له عند MP3Quran. قائمة القرّاء مدمجة من السبيل وسورة قرآن دون تكرار. تنبيه: روابط سورة قرآن الصوتية تحوّل إلى خوادم خارجية عند التشغيل، فهي ليست استضافة مباشرة خاصة بالموقع. جميع حقوق التلاوات والتوقيتات محفوظة لأصحابها ومصادرها.")));
         content.addView(muted(Lang.s("زر «المصحف المجوّد» في صفحة قراءة كل سورة يفتح صفحة السورة نفسها في مصحف التجويد الملوّن بموقع سورة قرآن، لأن شروط الموقع ترحّب بالروابط وتمنع نسخ أقسامه الكبيرة إلى تطبيق آخر والسحب الآلي المكثف؛ فلا تُنسخ آياته الملوّنة داخل التطبيق إلا بإذن كتابي من الموقع.")));
+        content.addView(muted(Lang.s("أصوات الأذان من صفحة الأذان في موقع السبيل، تُشغَّل من مصدرها ويُنزَّل الصوت المختار فقط إلى ذاكرة الجهاز، بلا تكرار وبأفضل جودة متاحة لكل مؤذن، وجميع حقوقها لأصحابها ومصدرها. المصدر: ")
+                + "https://ar.assabile.com/adhan-call-prayer"));
+        content.addView(muted(Lang.s("خلفيات الطبيعة في ملء الشاشة: 10 فيديوهات و30 صورة طبيعة فقط بلا أي إنسان من Pexels، تتبدل وتتكرر بلا توقف ما دام ملء الشاشة مفتوحًا، الفيديوهات بجودة عالية 1920×1080 وبلا صوت حتى لا تنافس التلاوة، وتعتيم خفيف جدًا فوقها حتى تبقى الآيات واضحة تمامًا. رخصة Pexels تجيز الاستعمال والتعديل مجانًا حتى تجاريًا دون إلزام بذكر المصدر، ولا تجيز بيع النسخ كما هي أو إعادة توزيعها على منصات صور أخرى؛ ونذكر المصادر وأصحابها هنا لحقوق الملكية. الروابط أعلاه لكل فيديو وصورة، والرخصة: ")
+                + "https://www.pexels.com/license/"));
         content.addView(muted(Lang.s("إذا لم يوجد متصفح في الرسيفر، افتح الرابط من هاتفك أو حاسوبك.")));
     }
     private void openUrl(String url) {
@@ -7091,6 +7353,20 @@ public class MainActivity extends Activity {
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
         content.addView(toggleButton(Lang.s("ملء الشاشة لتتبّع الآية"), Prefs.playerFullscreenOn(this), "player_fullscreen_on"),
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        // v1.10.50 (Ali): fullscreen background choice in
+        // Settings — off / nature image / nature video, saved.
+        final Button fsBgSetBtn = Ui.button(this,
+                Lang.s("خلفية ملء الشاشة") + ": " + fsBgLabel(), 13);
+        fsBgSetBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                cycleFsBgMode();
+                fsBgSetBtn.setText(Lang.s("خلفية ملء الشاشة")
+                        + ": " + fsBgLabel());
+            }
+        });
+        content.addView(fsBgSetBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT,
+                Ui.dp(this, phoneMode ? 50 : 40), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("عند التكبير صفحة كاملة تظهر الآيات في قائمة بخلفية شفافة فوق صور أو فيديوهات طبيعة وبحار فقط بلا أي إنسان من Pexels تتبدل وتتكرر بلا توقف، مع تعتيم خفيف جدًا حتى لا تتأثر الآيات أبدًا، أو تُطفأ فتبقى الخلفية السوداء كما هي. التحديد فيديو أو صور أو بلا يظهر أيضًا بالأسفل في ملء الشاشة.")));
         // v1.10.27 (Ali): tajweed-coloured Qur'an text, saved
         // toggle + short colour legend.
         content.addView(toggleButton(
@@ -7455,6 +7731,32 @@ public class MainActivity extends Activity {
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
         content.addView(toggleButton(Lang.s("صوت اقتربت الصلاة قبلها بـ10 دقائق"), Prefs.prayerPreVoiceOn(this), "prayer_pre_voice_on"),
                 Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        // v1.10.49 (Ali): adhan voice choice from Assabile's
+        // adhan page, de-duplicated, best quality per muezzin,
+        // saved; the test button below plays the chosen voice.
+        final Button adhanVoiceBtn = Ui.button(this,
+                Lang.s("صوت الأذان: ") + AdhanVoices.selectedLabel(this), 15);
+        adhanVoiceBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                final java.util.List<AdhanVoices.Voice> voices = AdhanVoices.catalog(MainActivity.this);
+                String[] labels = new String[voices.size() + 1];
+                labels[0] = Lang.s("أذان الحرم المكي (المدمج)");
+                for (int i = 0; i < voices.size(); i++) labels[i + 1] = voices.get(i).label();
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle(Lang.s("اختيار صوت الأذان"))
+                        .setItems(labels, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) {
+                                Prefs.setAdhanVoiceId(MainActivity.this,
+                                        which == 0 ? AdhanVoices.BUNDLED : voices.get(which - 1).id);
+                                adhanVoiceBtn.setText(Lang.s("صوت الأذان: ")
+                                        + AdhanVoices.selectedLabel(MainActivity.this));
+                                AdhanVoices.ensureCached(MainActivity.this);
+                            }
+                        }).show();
+            }
+        });
+        content.addView(adhanVoiceBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
+        content.addView(muted(Lang.s("أصوات الأذان من صفحة الأذان في السبيل، بلا تكرار وبأفضل جودة متاحة لكل مؤذن، ويُنزَّل الصوت المختار إلى الجهاز ليعمل الأذان دون إنترنت، فإن تعذّر صوتٌ مختار رُفع أذان الحرم المكي المدمج. جرّب الصوت المختار بزر تجربة الأذان.")));
         final int[] prayerVolumes = {100, 65, 35, 15, 0};
         final String[] prayerVolumeLabels = {Lang.s("عالي 100%"), Lang.s("متوسط 65% (افتراضي)"), Lang.s("ضعيف 35%"), Lang.s("ضعيف جدًا 15%"), Lang.s("كتم 0%")};
         int pVolIdx = 1;
@@ -7476,9 +7778,17 @@ public class MainActivity extends Activity {
             }
         });
         content.addView(prayerVolumeBtn, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
-        Button adhanTest = Ui.button(this, Lang.s("تجربة الأذان الآن"), 13);
+        final Button adhanTest = Ui.button(this, Lang.s("تجربة الأذان الآن"), 13);
         adhanTest.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { PopupAudio.playPrayer(MainActivity.this, "adhan", null); }
+            @Override public void onClick(View v) {
+                if (PopupAudio.adhanPlaying()) {
+                    PopupAudio.stop();
+                    adhanTest.setText(Lang.s("تجربة الأذان الآن"));
+                } else {
+                    PopupAudio.playPrayer(MainActivity.this, "adhan", null);
+                    adhanTest.setText(Lang.s("إيقاف الأذان"));
+                }
+            }
         });
         content.addView(adhanTest, Ui.lp(LinearLayout.LayoutParams.MATCH_PARENT, Ui.dp(this, phoneMode ? 50 : 38), Ui.dp(this, 3)));
         Button preVoiceTest = Ui.button(this, Lang.s("تجربة صوت اقتربت الصلاة الآن"), 13);
