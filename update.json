@@ -1,14 +1,14 @@
 {
-  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.56/XconnNoorQuranTV.apk",
-  "versionCode": 70,
-  "versionName": "1.10.56",
+  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.57/XconnNoorQuranTV.apk",
+  "versionCode": 71,
+  "versionName": "1.10.57",
   "mandatory": false,
   "releaseDate": "2026-12-30",
-  "sha256": "90cdae853b8aaa59058d82bdfd357eabef07bd632df7d2aaca772ec898d8044e",
-  "notesAr": "إصدار رسمي اختياري 1.10.56: خلفية ملء الشاشة الافتراضية فيديو يتبدل تلقائيًا، واختيارك الصريح بعدها يبقى محفوظًا.",
-  "notesEn": "Official optional release 1.10.56: fullscreen background defaults to rotating video; your explicit choice afterwards stays saved.",
-  "notesFr": "Version officielle facultative 1.10.56 : le fond plein écran est par défaut une vidéo en rotation ; votre choix explicite ensuite reste enregistré.",
-  "changelogAr": "إصدار رسمي اختياري 1.10.56: خلفية ملء الشاشة الافتراضية فيديو يتبدل تلقائيًا، واختيارك الصريح بعدها يبقى محفوظًا.",
-  "changelogEn": "Official optional release 1.10.56: fullscreen background defaults to rotating video; your explicit choice afterwards stays saved.",
-  "changelogFr": "Version officielle facultative 1.10.56 : le fond plein écran est par défaut une vidéo en rotation ; votre choix explicite ensuite reste enregistré."
+  "sha256": "80e5de5e29f1d7f3a85554b0b08a5ca2ff1966d728255959e131e4df4229bce0",
+  "notesAr": "إصدار اختياري 1.10.57: مقاطع خلفية أطول من 15 ثانية، تركيز على مكة والحرم والأماكن الإسلامية، تبديل سريع سلس دون سواد، عشوائية دون ترتيب، وصوت القرآن لا يتوقف.",
+  "notesEn": "Optional release 1.10.57: background clips longer than 15 seconds, focus on Makkah, the Haram and Islamic places, fast seamless switching with no black frames, random order, Qur'an audio never stops.",
+  "notesFr": "Version facultative 1.10.57 : clips de fond de plus de 15 secondes, accent sur La Mecque, le Haram et les lieux islamiques, transitions rapides sans écran noir, ordre aléatoire, audio du Coran ininterrompu.",
+  "changelogAr": "إصدار اختياري 1.10.57: مقاطع خلفية أطول من 15 ثانية، تركيز على مكة والحرم والأماكن الإسلامية، تبديل سريع سلس دون سواد، عشوائية دون ترتيب، وصوت القرآن لا يتوقف.",
+  "changelogEn": "Optional release 1.10.57: background clips longer than 15 seconds, focus on Makkah, the Haram and Islamic places, fast seamless switching with no black frames, random order, Qur'an audio never stops.",
+  "changelogFr": "Version facultative 1.10.57 : clips de fond de plus de 15 secondes, accent sur La Mecque, le Haram et les lieux islamiques, transitions rapides sans écran noir, ordre aléatoire, audio du Coran ininterrompu."
 }
