@@ -1,14 +1,14 @@
 {
-  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.58/XconnNoorQuranTV.apk",
-  "versionCode": 72,
-  "versionName": "1.10.58",
+  "apkUrl": "https://github.com/xconnapps/xconn-/releases/download/v1.10.59/XconnNoorQuranTV.apk",
+  "versionCode": 73,
+  "versionName": "1.10.59",
   "mandatory": false,
   "releaseDate": "2026-12-30",
-  "sha256": "de470196b08d34b653b946127a1ac6dd4d695fe412f4b8a0d4eb9617cdd09384",
-  "notesAr": "إصدار اختياري 1.10.58: أضيفت فيديوهات Pixabay بعد التحقق من رخصتها إلى خلفيات ملء الشاشة؛ Mixkit لم تضاف لأن شروطها لا تجيز الجلب من تطبيق موزع.",
-  "notesEn": "Optional release 1.10.58: Pixabay videos added to fullscreen backgrounds after licence check; Mixkit not added as its terms do not permit fetching from a distributed app.",
-  "notesFr": "Version facultative 1.10.58 : vidéos Pixabay ajoutées aux fonds plein écran après vérification de la licence ; Mixkit non ajouté car ses conditions ne permettent pas la récupération depuis une application distribuée.",
-  "changelogAr": "إصدار اختياري 1.10.58: أضيفت فيديوهات Pixabay بعد التحقق من رخصتها إلى خلفيات ملء الشاشة؛ Mixkit لم تضاف لأن شروطها لا تجيز الجلب من تطبيق موزع.",
-  "changelogEn": "Optional release 1.10.58: Pixabay videos added to fullscreen backgrounds after licence check; Mixkit not added as its terms do not permit fetching from a distributed app.",
-  "changelogFr": "Version facultative 1.10.58 : vidéos Pixabay ajoutées aux fonds plein écran après vérification de la licence ; Mixkit non ajouté car ses conditions ne permettent pas la récupération depuis une application distribuée."
+  "sha256": "209bca6bf5bb0921984b3a4bb9dbd4072471cbbe7cbbc8a1c1a5dffefb567f2a",
+  "notesAr": "إصدار اختياري 1.10.59 لأصحاب الإنترنت البطيء: أولوية الصوت واستئنافه، جميع القرّاء وسورهم داخل التطبيق دون سحب شبكي للأسماء، شريط حروف أبجدية والرجوع عند نفس القارئ، بطاقة تعريف القارئ أعلى سوره، كل المقاطع بانتقال ناعم، تظليل بحجم الكلمة، كتم المايك قدر الإمكان، وإعدادات مجمعة.",
+  "notesEn": "Optional release 1.10.59 for slow internet: audio priority and resume, all reciters and their surah lists embedded in the app with no network fetch for names, alphabet strip and return to the same reciter, reciter card above his surahs, all clips with smooth transitions, word-sized highlight, mic muted as far as possible, grouped settings.",
+  "notesFr": "Version facultative 1.10.59 pour Internet lent : priorité et reprise audio, tous les récitateurs et leurs sourates intégrés sans récupération réseau des noms, barre alphabétique et retour au même récitateur, carte du récitateur au-dessus de ses sourates, transitions douces, surlignage à la taille du mot, micro coupé au maximum, réglages groupés.",
+  "changelogAr": "إصدار اختياري 1.10.59 لأصحاب الإنترنت البطيء: أولوية الصوت واستئنافه، جميع القرّاء وسورهم داخل التطبيق دون سحب شبكي للأسماء، شريط حروف أبجدية والرجوع عند نفس القارئ، بطاقة تعريف القارئ أعلى سوره، كل المقاطع بانتقال ناعم، تظليل بحجم الكلمة، كتم المايك قدر الإمكان، وإعدادات مجمعة.",
+  "changelogEn": "Optional release 1.10.59 for slow internet: audio priority and resume, all reciters and their surah lists embedded in the app with no network fetch for names, alphabet strip and return to the same reciter, reciter card above his surahs, all clips with smooth transitions, word-sized highlight, mic muted as far as possible, grouped settings.",
+  "changelogFr": "Version facultative 1.10.59 pour Internet lent : priorité et reprise audio, tous les récitateurs et leurs sourates intégrés sans récupération réseau des noms, barre alphabétique et retour au même récitateur, carte du récitateur au-dessus de ses sourates, transitions douces, surlignage à la taille du mot, micro coupé au maximum, réglages groupés."
 }
